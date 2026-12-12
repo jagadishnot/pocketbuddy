@@ -8,27 +8,40 @@ import {
   getCameraPreset,
   resolveComponentRenderStyle,
 } from '../engine/explodedLayout';
-import { evaluateRobotPose } from '../engine/kinematics';
+import { shouldShowChargingDock } from '../engine/ChargingSystemEngine';
+import { dampRobotPose, evaluateSynchronizedPose } from '../engine/GestureController';
 import type {
   ArmGesture,
   CameraPreset,
+  ChargingComponentId,
+  ChargingDisplayOverlay,
+  ChargingState,
+  ChargingViewMode,
   ComponentId,
+  DockConnectionState,
   FaceExpression,
+  HeadAction,
+  IdleMode,
   RobotKinematicPose,
   ViewMode,
 } from '../types/robot';
 import { BatteryPack } from './components/BatteryPack';
+import { ChargingDock } from './components/ChargingDock';
+import { ChargingExplodedOverlay } from './components/ChargingExplodedOverlay';
 import { ESP32Module } from './components/ESP32Module';
 import { ExplodedViewController } from './components/ExplodedViewController';
 import { IoTVisualization } from './components/IoTVisualization';
 import { MainController } from './components/MainController';
 import { PowerDistributionBoard } from './components/PowerDistributionBoard';
+import { PowerFlowVisualization } from './components/PowerFlowVisualization';
 import { RaspberryPiModule } from './components/RaspberryPiModule';
 import { RobotArms } from './components/RobotArms';
 import { RobotBody } from './components/RobotBody';
 import { RobotHead } from './components/RobotHead';
 import { Sensors } from './components/Sensors';
 import { SpeakerModule } from './components/SpeakerModule';
+import { WiredChargingSystem } from './components/WiredChargingSystem';
+import { WirelessReceiverModule } from './components/WirelessReceiverModule';
 import { WiringSystem } from './components/WiringSystem';
 import { detectSoftwareGl } from './geometryUtils';
 import { createContactShadowTexture } from './proceduralTextures';
@@ -45,12 +58,26 @@ export interface RobotSceneProps {
   showAnnotations: boolean;
   expression: FaceExpression;
   gesture: ArmGesture;
-  headMotion: 'idle' | 'nod' | 'tilt' | 'turn';
+  headMotion: HeadAction;
   funnyMode: boolean;
+  isSpeaking: boolean;
+  reminderIcon: 'none' | 'bell' | 'urgent';
+  idleMode: IdleMode;
+  autonomousMovements: boolean;
   isPlaying: boolean;
   timelineScrubTime: number | null;
   cameraPreset: CameraPreset;
   cameraResetNonce: number;
+  // Turn 3 Dual Charging & Dock Engineering Props
+  chargingMode: ChargingViewMode;
+  chargingState: ChargingState;
+  dockState: DockConnectionState;
+  powerFlowType: 'wired' | 'wireless';
+  showDockInScene: boolean;
+  chargingOverlay: ChargingDisplayOverlay;
+  armMovementLocked: boolean;
+  selectedChargingId: ChargingComponentId | null;
+  onSelectChargingComponent: (id: ChargingComponentId) => void;
   onSelectComponent: (id: ComponentId | null) => void;
   onOpenIoTDiagram: () => void;
 }
@@ -207,10 +234,23 @@ const RobotAssemblyStage: React.FC<RobotSceneProps & { isSoftwareGl: boolean }> 
     gesture,
     headMotion,
     funnyMode,
+    isSpeaking,
+    reminderIcon,
+    idleMode,
+    autonomousMovements,
     isPlaying,
     timelineScrubTime,
     cameraPreset,
     cameraResetNonce,
+    chargingMode,
+    chargingState,
+    dockState,
+    powerFlowType,
+    showDockInScene,
+    chargingOverlay,
+    armMovementLocked,
+    selectedChargingId,
+    onSelectChargingComponent,
     onSelectComponent,
     onOpenIoTDiagram,
     isSoftwareGl,
@@ -219,23 +259,33 @@ const RobotAssemblyStage: React.FC<RobotSceneProps & { isSoftwareGl: boolean }> 
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const rootBobRef = useRef<THREE.Group>(null);
   const explodeCurrentRef = useRef(explodeTarget);
+  const chargingExplodeRef = useRef(chargingMode === 'exploded-charging' ? 1 : 0);
+  const robotPosXRef = useRef(0);
+  const robotPosYRef = useRef(0);
+  const robotTiltXRef = useRef(0);
   const elapsedRef = useRef(0);
   const transitionActiveRef = useRef(false);
   const desiredCamPosRef = useRef(new THREE.Vector3(1.88, 1.28, 2.82));
   const desiredCamTargetRef = useRef(new THREE.Vector3(0, 0.74, 0));
 
   const poseRef = useRef<RobotKinematicPose>(
-    evaluateRobotPose({
+    evaluateSynchronizedPose({
       time: 0,
       expression,
       gesture,
+      headAction: headMotion,
       funnyMode,
-      headMotion,
-      isExploded: explodeTarget > 0.1,
+      isExploded: explodeTarget > 0.1 || chargingMode === 'exploded-charging',
+      isSpeaking,
+      reminderIcon,
+      chargingOverlay,
+      armMovementLocked,
+      idleMode,
+      autonomousMovements,
     })
   );
 
-  // Trigger smooth camera preset glide whenever preset, Reset Camera, Explode, or IoT overlay changes
+  // Trigger smooth camera preset glide whenever preset, Reset Camera, Explode, Charging Mode, or IoT changes
   useEffect(() => {
     const cam = getCameraPreset(cameraPreset, explodeTarget > 0.4, showIoTNetwork);
     desiredCamPosRef.current.set(...cam.position);
@@ -255,7 +305,7 @@ const RobotAssemblyStage: React.FC<RobotSceneProps & { isSoftwareGl: boolean }> 
       elapsedRef.current += dt;
     }
 
-    // Smoothly damp explosion factor
+    // Smoothly damp robot CAD explosion factor and 17-layer Charging Explosion factor
     explodeCurrentRef.current = THREE.MathUtils.damp(
       explodeCurrentRef.current,
       explodeTarget,
@@ -266,19 +316,71 @@ const RobotAssemblyStage: React.FC<RobotSceneProps & { isSoftwareGl: boolean }> 
       explodeCurrentRef.current = explodeTarget;
     }
 
-    // Evaluate kinematic pose for head, arms, hands, and face
-    const pose = evaluateRobotPose({
+    const chargingExplodeTarget = chargingMode === 'exploded-charging' ? 1 : 0;
+    chargingExplodeRef.current = THREE.MathUtils.damp(
+      chargingExplodeRef.current,
+      chargingExplodeTarget,
+      6.5,
+      dt
+    );
+    if (Math.abs(chargingExplodeRef.current - chargingExplodeTarget) < 0.002) {
+      chargingExplodeRef.current = chargingExplodeTarget;
+    }
+
+    // Smooth wireless docking approach & seating glide
+    const isDockedOnCenter =
+      dockState === 'aligned-docked' ||
+      (chargingMode === 'power-flow' && powerFlowType === 'wireless');
+    const targetRobotX =
+      chargingMode === 'dock-view'
+        ? -2.15
+        : dockState === 'approaching'
+          ? -0.45
+          : 0;
+    const targetRobotY =
+      chargingMode === 'exploded-charging'
+        ? 1.05
+        : isDockedOnCenter
+          ? 0.128
+          : dockState === 'approaching'
+            ? 0.05
+            : 0;
+    const targetTiltX =
+      dockState === 'aligned-docked' && chargingMode !== 'exploded-charging' ? -0.055 : 0;
+
+    robotPosXRef.current = THREE.MathUtils.damp(robotPosXRef.current, targetRobotX, 5.5, dt);
+    robotPosYRef.current = THREE.MathUtils.damp(robotPosYRef.current, targetRobotY, 5.5, dt);
+    robotTiltXRef.current = THREE.MathUtils.damp(robotTiltXRef.current, targetTiltX, 5.5, dt);
+
+    // Evaluate target kinematic pose for head, bilateral arms, hands, gaze, and face
+    const targetPose = evaluateSynchronizedPose({
       time: elapsedRef.current,
       expression,
       gesture,
+      headAction: headMotion,
       funnyMode,
-      headMotion,
-      isExploded: explodeCurrentRef.current > 0.08,
+      isExploded: explodeCurrentRef.current > 0.08 || chargingExplodeRef.current > 0.08,
+      isSpeaking,
+      reminderIcon,
+      chargingOverlay,
+      armMovementLocked,
+      idleMode,
+      autonomousMovements,
     });
-    poseRef.current = pose;
+
+    // Smoothly damp transitions between actions & idle (instant on manual timeline scrub)
+    poseRef.current =
+      timelineScrubTime !== null || isSoftwareGl
+        ? targetPose
+        : dampRobotPose(poseRef.current, targetPose, dt, 9.0);
 
     if (rootBobRef.current) {
-      rootBobRef.current.position.y = pose.bodyBobY;
+      rootBobRef.current.position.set(
+        robotPosXRef.current,
+        robotPosYRef.current + poseRef.current.bodyBobY,
+        0
+      );
+      rootBobRef.current.rotation.x = robotTiltXRef.current;
     }
 
     // Smoothly interpolate camera presets; automatically stops upon arrival or user drag
@@ -300,19 +402,64 @@ const RobotAssemblyStage: React.FC<RobotSceneProps & { isSoftwareGl: boolean }> 
   });
 
   const getStyle = useCallback(
-    (id: ComponentId) =>
-      resolveComponentRenderStyle({
+    (id: ComponentId) => {
+      // In Battery View, Power Flow, or Exploded Charging View, auto-make outer shells translucent so internal charging hardware shines clearly
+      const effectiveViewMode: ViewMode =
+        chargingMode === 'battery-view' ||
+        chargingMode === 'power-flow' ||
+        chargingMode === 'exploded-charging'
+          ? 'transparent'
+          : viewMode;
+      return resolveComponentRenderStyle({
         id,
-        viewMode,
+        viewMode: effectiveViewMode,
         selectedId,
         isolated,
-        showPowerFocus,
+        showPowerFocus:
+          showPowerFocus ||
+          chargingMode === 'battery-view' ||
+          chargingMode === 'power-flow',
         showSensorFocus,
-      }),
-    [viewMode, selectedId, isolated, showPowerFocus, showSensorFocus]
+      });
+    },
+    [viewMode, selectedId, isolated, showPowerFocus, showSensorFocus, chargingMode]
   );
 
-  const triggerKey = `${viewMode}-${explodeTarget}-${selectedId}-${isolated}-${showWiring}-${showPowerFocus}-${showSensorFocus}-${showIoTNetwork}-${showAnnotations}-${expression}-${gesture}-${headMotion}-${funnyMode}-${timelineScrubTime}-${cameraPreset}-${cameraResetNonce}`;
+  const dockVisible = shouldShowChargingDock(chargingMode, showDockInScene);
+  const isDockCentered =
+    chargingMode === 'wireless' ||
+    chargingMode === 'dock-view' ||
+    chargingMode === 'exploded-charging' ||
+    (chargingMode === 'power-flow' && powerFlowType === 'wireless');
+  const dockPositionX = isDockCentered ? 0 : 1.48;
+
+  const isWirelessTransferActive =
+    (chargingMode === 'wireless' &&
+      dockState === 'aligned-docked' &&
+      chargingState === 'charging') ||
+    (chargingMode === 'power-flow' && powerFlowType === 'wireless');
+
+  const showPowerFlow3D =
+    chargingMode === 'power-flow' ||
+    (chargingMode === 'wired' && chargingState === 'charging') ||
+    (chargingMode === 'wireless' &&
+      dockState === 'aligned-docked' &&
+      chargingState === 'charging');
+
+  const activePowerFlowPath: 'wired' | 'wireless' =
+    chargingMode === 'wired'
+      ? 'wired'
+      : chargingMode === 'wireless'
+        ? 'wireless'
+        : powerFlowType;
+
+  const showInternalChargingHardware =
+    viewMode !== 'external' ||
+    showPowerFocus ||
+    chargingMode !== 'none' ||
+    explodeTarget > 0.05;
+
+  const triggerKey = `${viewMode}-${explodeTarget}-${selectedId}-${isolated}-${showWiring}-${showPowerFocus}-${showSensorFocus}-${showIoTNetwork}-${showAnnotations}-${expression}-${gesture}-${headMotion}-${funnyMode}-${isSpeaking}-${reminderIcon}-${idleMode}-${autonomousMovements}-${chargingMode}-${chargingState}-${dockState}-${powerFlowType}-${showDockInScene}-${selectedChargingId}-${chargingOverlay.percentage}-${timelineScrubTime}-${cameraPreset}-${cameraResetNonce}`;
 
   return (
     <>
@@ -362,6 +509,7 @@ const RobotAssemblyStage: React.FC<RobotSceneProps & { isSoftwareGl: boolean }> 
 
         <RobotBody
           explodeCurrentRef={explodeCurrentRef}
+          chargingExplodeRef={chargingExplodeRef}
           getStyle={getStyle}
           onSelect={(id) => onSelectComponent(id)}
         />
@@ -401,11 +549,13 @@ const RobotAssemblyStage: React.FC<RobotSceneProps & { isSoftwareGl: boolean }> 
         />
         <BatteryPack
           explodeCurrentRef={explodeCurrentRef}
+          chargingExplodeRef={chargingExplodeRef}
           style={getStyle('battery-bms-pack')}
           onSelect={() => onSelectComponent('battery-bms-pack')}
         />
         <PowerDistributionBoard
           explodeCurrentRef={explodeCurrentRef}
+          chargingExplodeRef={chargingExplodeRef}
           style={getStyle('power-distribution-board')}
           onSelect={() => onSelectComponent('power-distribution-board')}
         />
@@ -418,12 +568,30 @@ const RobotAssemblyStage: React.FC<RobotSceneProps & { isSoftwareGl: boolean }> 
           explodeFactor={explodeTarget}
         />
 
+        {/* Robot-Side Dual Charging Subsystems (Wired USB-C + Qi Wireless Receiver) */}
+        <WiredChargingSystem
+          chargingMode={chargingMode}
+          chargingState={chargingState}
+          chargingExplodeRef={chargingExplodeRef}
+          selectedChargingId={selectedChargingId}
+          showInternalDetails={showInternalChargingHardware}
+          onSelectChargingComponent={onSelectChargingComponent}
+        />
+
+        <WirelessReceiverModule
+          visible={showInternalChargingHardware}
+          chargingExplodeRef={chargingExplodeRef}
+          selectedChargingId={selectedChargingId}
+          isWirelessCharging={isWirelessTransferActive}
+          onSelectChargingComponent={onSelectChargingComponent}
+        />
+
         {/* Numbered 16-Layer Assembly Labels & Leader Lines */}
         <ExplodedViewController
           explodeTarget={explodeTarget}
           selectedId={selectedId}
           isolated={isolated}
-          showAnnotations={showAnnotations}
+          showAnnotations={showAnnotations && chargingMode !== 'exploded-charging'}
           onSelect={(id) => onSelectComponent(id)}
         />
 
@@ -434,6 +602,40 @@ const RobotAssemblyStage: React.FC<RobotSceneProps & { isSoftwareGl: boolean }> 
           onOpenDiagram={onOpenIoTDiagram}
         />
       </group>
+
+      {/* Separate Premium Futuristic Wireless Charging Dock */}
+      <ChargingDock
+        visible={dockVisible}
+        dockPositionX={dockPositionX}
+        chargingState={chargingState}
+        isWirelessTransferActive={isWirelessTransferActive}
+        transparentShell={
+          viewMode === 'transparent' ||
+          viewMode === 'internal' ||
+          chargingMode === 'dock-view' ||
+          chargingMode === 'power-flow' ||
+          chargingMode === 'exploded-charging'
+        }
+        chargingExplodeRef={chargingExplodeRef}
+        selectedChargingId={selectedChargingId}
+        onSelectChargingComponent={onSelectChargingComponent}
+      />
+
+      {/* Dynamic 3D Wired (8-Stage) & Wireless (12-Stage) Power Flow Arrows */}
+      <PowerFlowVisualization
+        visible={showPowerFlow3D}
+        pathType={activePowerFlowPath}
+        robotOffsetX={0}
+        robotOffsetY={isDockCentered ? 0.128 : 0}
+        showStageLabels={chargingMode === 'power-flow'}
+      />
+
+      {/* 17-Layer Exploded Charging Assembly Labels & Leader Lines */}
+      <ChargingExplodedOverlay
+        visible={chargingMode === 'exploded-charging'}
+        selectedChargingId={selectedChargingId}
+        onSelectChargingComponent={onSelectChargingComponent}
+      />
 
       <OrbitControls
         ref={controlsRef}

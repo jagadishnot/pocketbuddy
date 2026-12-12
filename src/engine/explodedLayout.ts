@@ -200,8 +200,8 @@ export function getCameraPreset(
       };
     case 'side':
       return {
-        position: [3.15 * spread, 0.82, 0.35],
-        target: [0, 0.74, 0],
+        position: [3.35 * spread, 0.94, -0.78],
+        target: [0, 0.58, -0.24],
       };
     case 'top':
       return {
@@ -212,6 +212,16 @@ export function getCameraPreset(
       return {
         position: [0.95, 0.64, 1.55],
         target: [0, 0.46, 0],
+      };
+    case 'dock-closeup':
+      return {
+        position: [1.18, 0.86, 1.52],
+        target: [0.02, 0.15, -0.08],
+      };
+    case 'charging-exploded':
+      return {
+        position: [2.85, 1.88, 4.35],
+        target: [0, 1.05, -0.08],
       };
     case 'default':
     default:

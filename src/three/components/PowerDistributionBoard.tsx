@@ -1,6 +1,7 @@
 import React, { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { getChargingExplodedOffset } from '../../engine/ChargingSystemEngine';
 import {
   getExplodedOffset,
   type ComponentRenderStyle,
@@ -9,6 +10,7 @@ import { getPcbTexture } from '../proceduralTextures';
 
 interface PowerDistributionBoardProps {
   explodeCurrentRef: React.MutableRefObject<number>;
+  chargingExplodeRef?: React.MutableRefObject<number>;
   style: ComponentRenderStyle;
   onSelect: () => void;
 }
@@ -22,6 +24,7 @@ interface PowerDistributionBoardProps {
  */
 export const PowerDistributionBoard: React.FC<PowerDistributionBoardProps> = ({
   explodeCurrentRef,
+  chargingExplodeRef,
   style,
   onSelect,
 }) => {
@@ -34,7 +37,10 @@ export const PowerDistributionBoard: React.FC<PowerDistributionBoardProps> = ({
         'power-distribution-board',
         explodeCurrentRef.current
       );
-      groupRef.current.position.set(0.04 + ox, 0.285 + oy, -0.02 + oz);
+      const [cx, cy, cz] = chargingExplodeRef
+        ? getChargingExplodedOffset('chg-pdb', chargingExplodeRef.current)
+        : [0, 0, 0];
+      groupRef.current.position.set(0.04 + ox + cx, 0.285 + oy + cy, -0.02 + oz + cz);
     }
   });
 

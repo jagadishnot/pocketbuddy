@@ -3,8 +3,9 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { ComponentRenderStyle } from '../../engine/explodedLayout';
 import type { RobotKinematicPose } from '../../types/robot';
+import { renderAnimatedFace } from '../../engine/FaceAnimationEngine';
 import { createHollowFrameGeometry } from '../geometryUtils';
-import { drawRobotFaceCanvas, getPcbTexture } from '../proceduralTextures';
+import { getPcbTexture } from '../proceduralTextures';
 
 interface DisplayModuleProps {
   poseRef: React.MutableRefObject<RobotKinematicPose>;
@@ -65,7 +66,7 @@ export const DisplayModule: React.FC<DisplayModuleProps> = ({
   useFrame(() => {
     const now = elapsedRef.current;
     if (lastDrawRef.current < 0 || Math.abs(now - lastDrawRef.current) > 0.04) {
-      drawRobotFaceCanvas(ctx, canvas.width, canvas.height, poseRef.current, now);
+      renderAnimatedFace(ctx, canvas.width, canvas.height, poseRef.current, now);
       texture.needsUpdate = true;
       lastDrawRef.current = now;
     }

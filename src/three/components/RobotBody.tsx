@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { getChargingExplodedOffset } from '../../engine/ChargingSystemEngine';
 import {
   getExplodedOffset,
   type ComponentRenderStyle,
@@ -14,6 +15,7 @@ import {
 
 interface RobotBodyProps {
   explodeCurrentRef: React.MutableRefObject<number>;
+  chargingExplodeRef?: React.MutableRefObject<number>;
   getStyle: (id: ComponentId) => ComponentRenderStyle;
   onSelect: (id: ComponentId) => void;
 }
@@ -26,6 +28,7 @@ interface RobotBodyProps {
  */
 export const RobotBody: React.FC<RobotBodyProps> = ({
   explodeCurrentRef,
+  chargingExplodeRef,
   getStyle,
   onSelect,
 }) => {
@@ -61,10 +64,12 @@ export const RobotBody: React.FC<RobotBodyProps> = ({
 
   useFrame(() => {
     const exp = explodeCurrentRef.current;
+    const chgExp = chargingExplodeRef ? chargingExplodeRef.current : 0;
 
     if (frontShellRef.current) {
       const [ox, oy, oz] = getExplodedOffset('front-shell', exp);
-      frontShellRef.current.position.set(ox, 0.45 + oy, 0.24 + oz);
+      const [cx, cy, cz] = getChargingExplodedOffset('chg-robot-shell', chgExp);
+      frontShellRef.current.position.set(ox + cx, 0.45 + oy + cy, 0.24 + oz + cz);
     }
 
     if (internalChassisRef.current) {
@@ -74,7 +79,7 @@ export const RobotBody: React.FC<RobotBodyProps> = ({
 
     if (rearCoverRef.current) {
       const [ox, oy, oz] = getExplodedOffset('rear-cover', exp);
-      rearCoverRef.current.position.set(ox, 0.45 + oy, -0.25 + oz);
+      rearCoverRef.current.position.set(ox, 0.45 + oy, -0.25 + oz - chgExp * 0.55);
     }
   });
 

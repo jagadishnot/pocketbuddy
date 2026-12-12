@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { getChargingExplodedOffset } from '../../engine/ChargingSystemEngine';
 import {
   getExplodedOffset,
   type ComponentRenderStyle,
@@ -9,6 +10,7 @@ import { BMSModule } from './BMSModule';
 
 interface BatteryPackProps {
   explodeCurrentRef: React.MutableRefObject<number>;
+  chargingExplodeRef?: React.MutableRefObject<number>;
   style: ComponentRenderStyle;
   onSelect: () => void;
 }
@@ -19,6 +21,7 @@ interface BatteryPackProps {
  */
 export const BatteryPack: React.FC<BatteryPackProps> = ({
   explodeCurrentRef,
+  chargingExplodeRef,
   style,
   onSelect,
 }) => {
@@ -27,7 +30,10 @@ export const BatteryPack: React.FC<BatteryPackProps> = ({
   useFrame(() => {
     if (groupRef.current) {
       const [ox, oy, oz] = getExplodedOffset('battery-bms-pack', explodeCurrentRef.current);
-      groupRef.current.position.set(ox, 0.165 + oy, 0.05 + oz);
+      const [cx, cy, cz] = chargingExplodeRef
+        ? getChargingExplodedOffset('chg-battery-pack', chargingExplodeRef.current)
+        : [0, 0, 0];
+      groupRef.current.position.set(ox + cx, 0.165 + oy + cy, 0.05 + oz + cz);
     }
   });
 
