@@ -1,0 +1,6 @@
+{
+  "name": "PocketBuddy AI — 3D Robotics CAD Prototype",
+  "description": "Interactive 3D engineering prototype of PocketBuddy AI featuring articulated robotics, internal electronics, protected power architecture, 16-layer exploded view, and IoT system visualization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
