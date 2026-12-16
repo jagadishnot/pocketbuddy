@@ -29,6 +29,12 @@ export const ALLOWED_EMOTIONS = [
 export type ValidEmotion = (typeof ALLOWED_EMOTIONS)[number];
 
 export const ALLOWED_GESTURES = [
+  'standing_idle',
+  'sitting_idle',
+  'walking',
+  'happy_bounce',
+  'happy_foot_wiggle',
+  'excited_jump',
   'hands_on_hips',
   'wave_one_hand_other_on_hip',
   'excited_both_paws_up',
@@ -128,9 +134,15 @@ export interface ValidatedActionPlan {
 }
 
 const GESTURE_ALIASES: Record<string, ValidGesture> = {
-  idle: 'hands_on_hips',
-  neutral: 'hands_on_hips',
-  neutral_pose: 'hands_on_hips',
+  idle: 'standing_idle',
+  neutral: 'standing_idle',
+  neutral_pose: 'standing_idle',
+  stand: 'standing_idle',
+  sit: 'sitting_idle',
+  bounce: 'happy_bounce',
+  wiggle: 'happy_foot_wiggle',
+  foot_wiggle: 'happy_foot_wiggle',
+  jump: 'excited_jump',
   hands_on_hip: 'hands_on_hips',
   happy_wave: 'wave_one_hand_other_on_hip',
   wave_other_on_hip: 'wave_one_hand_other_on_hip',
@@ -220,7 +232,7 @@ export function getDefaultHandPoseForEmotion(emotion: ValidEmotion): ValidGestur
     case 'listening':
     case 'relaxed':
     default:
-      return 'hands_on_hips';
+      return 'standing_idle';
   }
 }
 

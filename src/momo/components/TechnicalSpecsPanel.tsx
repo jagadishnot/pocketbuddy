@@ -42,27 +42,27 @@ export const TechnicalSpecsPanel: React.FC<TechnicalSpecsPanelProps> = ({
     },
     {
       label: 'Mechanical Form',
-      value: 'Legless seated baby-monkey desk companion, weighted base, 8-seg C-tail',
+      value: 'Compact mini AI companion (45% rounded-rect head, 35% torso, 20% legs & feet)',
       status: 'Conceptual',
     },
     {
       label: 'Estimated Power Draw',
-      value: '2.8 W idle · 6.5 W active voice/motion · 9.5 W peak',
+      value: '2.2 W idle · 5.4 W active voice/motion · 8.0 W peak (runtime unvalidated)',
       status: 'Not Validated',
     },
     {
       label: 'Battery Capacity Target',
-      value: '3.7 V single-cell Li-Po · 2400 mAh (~8.88 Wh) + inline BMS',
+      value: '3.7 V single-cell Li-Po · 1600 mAh (~5.92 Wh) + inline BMS (runtime unvalidated)',
       status: 'Conceptual',
     },
     {
       label: 'Servo Architecture',
-      value: '2-DOF Head Gimbal + 4 Arm + 2 3-Finger Hand + 2-Axis Tail (5V isolated)',
+      value: '2-DOF Head + 4 Arm + 2 Mitten-Paw + 4 Leg Hip/Knee Micro-Actuators (5V isolated)',
       status: 'Conceptual',
     },
     {
       label: 'Face Display',
-      value: '2.8" curved glossy OLED/TFT · 60 fps · 25+ animated expressions',
+      value: '2.4" rounded-rect glossy OLED · 60 fps · 25+ animated expressions',
       status: 'Conceptual',
     },
     {
@@ -82,7 +82,7 @@ export const TechnicalSpecsPanel: React.FC<TechnicalSpecsPanelProps> = ({
     },
     {
       label: 'Dual Charging System',
-      value: 'Rear USB-C (5V/2A wired) + Monkey Dock Qi Inductive (5W wireless)',
+      value: 'Rear USB-C (5V/1.5A wired) + Compact Wireless Charging Cradle (5W Qi)',
       status: 'Conceptual',
     },
     {
@@ -121,30 +121,30 @@ export const TechnicalSpecsPanel: React.FC<TechnicalSpecsPanelProps> = ({
           {[
             {
               key: 'cadHeightMm' as const,
-              label: 'Height (160–180 mm)',
-              min: 160,
-              max: 180,
+              label: 'Height (105–155 mm)',
+              min: 105,
+              max: 155,
               unit: 'mm',
             },
             {
               key: 'cadWidthMm' as const,
-              label: 'Width (130–150 mm)',
-              min: 130,
-              max: 150,
+              label: 'Width (75–115 mm)',
+              min: 75,
+              max: 115,
               unit: 'mm',
             },
             {
               key: 'cadDepthMm' as const,
-              label: 'Depth (120–140 mm)',
-              min: 120,
-              max: 140,
+              label: 'Depth (65–105 mm)',
+              min: 65,
+              max: 105,
               unit: 'mm',
             },
             {
               key: 'cadTargetWeightG' as const,
-              label: 'Target Mass (400–700 g)',
-              min: 400,
-              max: 700,
+              label: 'Target Mass (250–400 g)',
+              min: 250,
+              max: 400,
               unit: 'g',
             },
           ].map((dim) => (

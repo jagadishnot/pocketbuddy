@@ -7,9 +7,9 @@ export interface MomoSoundMeta {
 }
 
 export const MOMO_SOUNDS: MomoSoundMeta[] = [
-  { id: 'boop', label: 'Boop', vibe: 'Cute tactile nose/ear boop' },
+  { id: 'boop', label: 'Boop', vibe: 'Cute tactile cheek/head boop' },
   { id: 'bloop', label: 'Bloop', vibe: 'Bubbly confirmation pop' },
-  { id: 'happy_chirp', label: 'Happy Chirp', vibe: 'Cheerful monkey chirp' },
+  { id: 'happy_chirp', label: 'Happy Chirp', vibe: 'Cheerful companion chirp' },
   { id: 'laughing', label: 'Laughing', vibe: 'Bouncy giggle trill' },
   { id: 'thinking', label: 'Thinking', vibe: 'Soft curious sonar chimes' },
   { id: 'excited', label: 'Excited', vibe: 'Rising energetic sparkle' },

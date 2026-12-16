@@ -148,7 +148,7 @@ export const IotArchitecturePanel: React.FC<IotArchitecturePanelProps> = ({
 
             <rect x="254" y="286" width="74" height="42" rx="7" fill="#151d2e" stroke="#34d399" />
             <text x="291" y="304" textAnchor="middle" fill="#d1fae5" fontSize="9" fontWeight="600">Servos</text>
-            <text x="291" y="317" textAnchor="middle" fill="#94a3b8" fontSize="7.5">Head·Arms·Tail</text>
+            <text x="291" y="317" textAnchor="middle" fill="#94a3b8" fontSize="7.5">Head·Arms·Legs</text>
 
             {/* POWER LAYER */}
             <rect x="18" y="356" width="144" height="48" rx="8" fill="#231c14" stroke="#f59e0b" />

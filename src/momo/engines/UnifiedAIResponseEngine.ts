@@ -15,7 +15,7 @@ export interface MomoPersonalityMeta {
 }
 
 export const MOMO_PERSONALITIES: MomoPersonalityMeta[] = [
-  { id: 'cheerful', label: 'Cheerful Momo', tagline: 'Energetic gestures & active happy tail' },
+  { id: 'cheerful', label: 'Cheerful Momo', tagline: 'Energetic gestures & joyful bouncy posture' },
   { id: 'calm', label: 'Calm Momo', tagline: 'Gentle movements & soft soothing pace' },
   { id: 'funny', label: 'Funny Momo', tagline: 'Playful expressions & comedic reactions' },
   { id: 'study_buddy', label: 'Study Buddy Momo', tagline: 'Focused reminders & encouraging pointers' },
@@ -57,21 +57,21 @@ export interface MomoCuteInteractionMeta {
 export const MOMO_CUTE_INTERACTIONS: MomoCuteInteractionMeta[] = [
   { id: 'pet_head', label: 'Pet Head', description: 'Happy eyes & gentle head nuzzle' },
   { id: 'pat_cheek', label: 'Pat Cheek', description: 'Rosy cheek blush & cute chirp' },
-  { id: 'tickling', label: 'Tickling Mode', description: 'Giggle squint, wobble & spinning tail' },
+  { id: 'tickling', label: 'Tickling Mode', description: 'Giggle squint & playful belly wobble' },
   { id: 'hug', label: 'Hug Mode', description: 'Both arms raised in a warm welcoming hug' },
   { id: 'peekaboo', label: 'Peekaboo', description: 'Hides face briefly with tiny paws' },
-  { id: 'baby_monkey', label: 'Baby Monkey', description: 'Playful bounce, big eyes & funny chirps' },
+  { id: 'baby_monkey', label: 'Playful Bounce', description: 'Happy knee bounce, big sparkling eyes & chirps' },
   { id: 'funny', label: 'Funny Mode', description: 'Mischievous grin & bouncy comedy wiggle' },
   { id: 'comfort', label: 'Comfort Mode', description: 'Calm soothing face & gentle gesture' },
-  { id: 'sleep', label: 'Sleep Mode', description: 'Eyes close, hands fold & tail curls inward' },
-  { id: 'dance', label: 'Dance Mode', description: 'Coordinated arms, head & tail groove' },
-  { id: 'happy', label: 'Happy Mode', description: 'Bright sparkling eyes & cheerful tail wag' },
+  { id: 'sleep', label: 'Sleep Mode', description: 'Eyes close, seated tuck & hands fold gently' },
+  { id: 'dance', label: 'Dance Mode', description: 'Coordinated arms, head & leg groove' },
+  { id: 'happy', label: 'Happy Mode', description: 'Bright sparkling eyes & cheerful bounce' },
   { id: 'laugh', label: 'Laugh Mode', description: 'Joyful ^ ^ squint & giggling bounce' },
-  { id: 'shy', label: 'Shy Mode', description: 'Looks down, blushes & curls tail' },
-  { id: 'curious', label: 'Curious Mode', description: 'Head tilt & perky question-mark tail' },
-  { id: 'thinking', label: 'Thinking Mode', description: 'Chin pose & slow contemplative curl' },
+  { id: 'shy', label: 'Shy Mode', description: 'Looks down, blushes & tucks arms softly' },
+  { id: 'curious', label: 'Curious Mode', description: 'Head tilt & attentive open-palm pose' },
+  { id: 'thinking', label: 'Thinking Mode', description: 'Chin pose & slow contemplative tilt' },
   { id: 'celebration', label: 'Celebration', description: 'Starry eyes, raised arms & excited wave' },
-  { id: 'greeting', label: 'Greeting Mode', description: 'Warm wave & welcoming tail sway' },
+  { id: 'greeting', label: 'Greeting Mode', description: 'Warm wave & welcoming nod' },
   { id: 'listening', label: 'Listening Mode', description: 'Attentive glowing pulse & gentle nod' },
 ];
 
@@ -143,10 +143,10 @@ export function generateMomoResponsePlan(params: {
       personality === 'calm'
         ? 'Hello there. Momo is right here whenever you need a calm friend.'
         : personality === 'funny'
-          ? 'Heyyy! Your tiny pocket monkey has officially reported for shenanigans!'
+          ? 'Heyyy! Your pocket-sized robot buddy has officially reported for shenanigans!'
           : personality === 'study_buddy'
             ? 'Hey! Ready to crush today’s goals together?'
-            : 'Heyyy! Your tiny monkey buddy is here!';
+            : 'Heyyy! Your tiny AI buddy Momo is here!';
 
     plan = {
       id: makeId('plan'),
@@ -189,7 +189,7 @@ export function generateMomoResponsePlan(params: {
       id: makeId('plan'),
       text:
         personality === 'funny'
-          ? 'Boredom detected! Deploying emergency monkey wiggle protocol!'
+          ? 'Boredom detected! Deploying emergency happy dance wiggle protocol!'
           : 'Let’s do something fun!',
       emotion: 'laughing',
       face_expression: 'laughing',
@@ -263,10 +263,10 @@ export function generateMomoResponsePlan(params: {
     };
   }
   // 8. Jokes / funny
-  else if (/(joke|funny|laugh|banana|monkey)/.test(q)) {
+  else if (/(joke|funny|laugh|robot|momo)/.test(q)) {
     plan = {
       id: makeId('plan'),
-      text: 'Why did the robot monkey bring a USB-C cable to the jungle? To stay charged on every branch!',
+      text: 'Why did the mini robot bring a USB-C cable to the café? To grab a quick bite of power!',
       emotion: 'laughing',
       face_expression: 'laughing',
       sound_effect: 'laughing',
@@ -281,7 +281,7 @@ export function generateMomoResponsePlan(params: {
   else if (/(love|cute|thank|awesome|good boy|sweet)/.test(q)) {
     plan = {
       id: makeId('plan'),
-      text: 'Aww, you’re making my copper ears warm! Always happy to be your tiny buddy!',
+      text: 'Aww, you’re making my OLED cheeks glow warm! Always happy to be your tiny buddy!',
       emotion: 'love',
       face_expression: 'love',
       sound_effect: 'happy_chirp',
@@ -296,7 +296,7 @@ export function generateMomoResponsePlan(params: {
   else if (q.includes('?') || /(how|why|what|explain|think|help)/.test(q)) {
     plan = {
       id: makeId('plan'),
-      text: 'Hmm, great question! Let me tilt my head, curl my tail, and think that through with you.',
+      text: 'Hmm, great question! Let me tilt my head and think that through with you.',
       emotion: 'thinking',
       face_expression: 'thinking',
       sound_effect: 'thinking',
@@ -311,7 +311,7 @@ export function generateMomoResponsePlan(params: {
       id: makeId('plan'),
       text:
         personality === 'funny'
-          ? `Ooh, "${input.trim()}"! My tail servos are tingling with curiosity!`
+          ? `Ooh, "${input.trim()}"! My micro-servos are tingling with curiosity!`
           : `Got it! I heard "${input.trim()}" — Momo is tuned in and ready with you.`,
       emotion: 'curious',
       face_expression: 'curious',
@@ -340,11 +340,11 @@ export function buildDemoActionPlan(
       return personalizePlan(
         {
           id: makeId('demo'),
-          text: 'Feeling super bright and cheerful today! Look at my happy tail wag!',
+          text: 'Feeling super bright and cheerful today! Look at my happy bounce!',
           emotion: 'happy',
           face_expression: 'happy',
           sound_effect: 'happy_chirp',
-          gesture: 'thumbs_up',
+          gesture: 'happy_bounce',
           head_action: 'excited_nod',
           tail_action: 'happy_wag',
           duration_ms: 2800,
@@ -373,7 +373,7 @@ export function buildDemoActionPlan(
     case 'sleep':
       return {
         id: makeId('demo'),
-        text: 'Entering cozy sleep mode — tail curled inward and hands folded.',
+        text: 'Entering cozy seated sleep mode — eyes closed and hands folded.',
         emotion: 'sleepy',
         face_expression: 'sleepy',
         sound_effect: 'sleep',
@@ -387,7 +387,7 @@ export function buildDemoActionPlan(
       return personalizePlan(
         {
           id: makeId('demo'),
-          text: 'Cue the monkey groove! Arms swaying and tail spinning!',
+          text: 'Cue the compact robot groove! Arms and legs dancing to the beat!',
           emotion: 'excited',
           face_expression: 'excited',
           sound_effect: 'funny_reaction',
@@ -404,7 +404,7 @@ export function buildDemoActionPlan(
       return personalizePlan(
         {
           id: makeId('demo'),
-          text: 'Heyyy! Your tiny monkey buddy Momo waves hello!',
+          text: 'Heyyy! Your tiny companion Momo waves hello!',
           emotion: 'happy',
           face_expression: 'happy',
           sound_effect: 'greeting',
@@ -438,7 +438,7 @@ export function buildDemoActionPlan(
       return personalizePlan(
         {
           id: makeId('demo'),
-          text: 'Thinking mode active — analyzing options with my curious tail curl.',
+          text: 'Thinking mode active — analyzing options with a curious head tilt.',
           emotion: 'thinking',
           face_expression: 'thinking',
           sound_effect: 'thinking',
@@ -474,7 +474,7 @@ export function buildDemoActionPlan(
 }
 
 /**
- * Generates coordinated multimodal action plans for all 10 Cute Baby-Monkey Interactions.
+ * Generates coordinated multimodal action plans for all 18 Cute Companion Interactions.
  */
 export function buildCuteInteractionPlan(
   interactionId: MomoCuteInteractionId,
@@ -486,7 +486,7 @@ export function buildCuteInteractionPlan(
       return personalizePlan(
         {
           id: makeId('cute'),
-          text: 'Aww, head pats! My little baby-monkey ears are wiggling with joy!',
+          text: 'Aww, head pats! My OLED eyes are sparkling with joy!',
           emotion: 'happy',
           face_expression: 'happy',
           sound_effect: 'happy_chirp',
@@ -520,7 +520,7 @@ export function buildCuteInteractionPlan(
       return personalizePlan(
         {
           id: makeId('cute'),
-          text: 'Hehehe! Stop, that tickles my little monkey belly!',
+          text: 'Hehehe! Stop, that tickles my little chest sensor!',
           emotion: 'laughing',
           face_expression: 'laughing',
           sound_effect: 'laughing',
@@ -537,7 +537,7 @@ export function buildCuteInteractionPlan(
       return personalizePlan(
         {
           id: makeId('cute'),
-          text: 'Arms wide open! Come here for a warm baby-monkey hug!',
+          text: 'Arms wide open! Come here for a warm PocketBuddy hug!',
           emotion: 'love',
           face_expression: 'love',
           sound_effect: 'greeting',
@@ -580,11 +580,11 @@ export function buildCuteInteractionPlan(
       return personalizePlan(
         {
           id: makeId('cute'),
-          text: 'Ooh-ooh! Baby Monkey Mode activated — bounce, sparkle, and tail wiggle!',
+          text: 'Yay! Playful Bounce Mode activated — happy hop and bright OLED sparkles!',
           emotion: 'excited',
           face_expression: 'excited',
           sound_effect: 'funny_reaction',
-          gesture: 'baby_bounce',
+          gesture: 'happy_bounce',
           head_action: 'laugh_bounce',
           tail_action: 'excited_wave',
           duration_ms: 3400,
@@ -610,7 +610,7 @@ export function buildCuteInteractionPlan(
       return personalizePlan(
         {
           id: makeId('cute'),
-          text: 'Dance mode! Watch my baby-monkey paws and curved tail groove!',
+          text: 'Dance mode! Watch my mitten paws and compact legs groove!',
           emotion: 'excited',
           face_expression: 'happy',
           sound_effect: 'celebration',
@@ -627,11 +627,11 @@ export function buildCuteInteractionPlan(
       return personalizePlan(
         {
           id: makeId('cute'),
-          text: 'Hehe! Funny Monkey Mode engaged — maximum mischief and tail spins!',
+          text: 'Hehe! Funny Mode engaged — maximum mischief and joyful hops!',
           emotion: 'mischievous',
           face_expression: 'playful',
           sound_effect: 'funny_reaction',
-          gesture: 'baby_bounce',
+          gesture: 'happy_bounce',
           head_action: 'laugh_bounce',
           tail_action: 'playful_rotation',
           duration_ms: 3200,
@@ -648,7 +648,7 @@ export function buildCuteInteractionPlan(
       return personalizePlan(
         {
           id: makeId('cute'),
-          text: 'Ooh? What’s that? My ears and tail are super curious!',
+          text: 'Ooh? What’s that? My side sensors are super curious!',
           emotion: 'curious',
           face_expression: 'curious',
           sound_effect: 'bloop',
@@ -667,7 +667,7 @@ export function buildCuteInteractionPlan(
       return personalizePlan(
         {
           id: makeId('cute'),
-          text: 'Woohoo! Starry-eyed celebration mode — paws up and tail waving!',
+          text: 'Woohoo! Starry-eyed celebration mode — both paws up!',
           emotion: 'celebrating',
           face_expression: 'celebrating',
           sound_effect: 'celebration',
@@ -699,7 +699,7 @@ export function buildCuteInteractionPlan(
     default:
       return {
         id: makeId('cute'),
-        text: 'Cozy sleep mode — eyes closed, paws folded, tail curled snugly.',
+        text: 'Cozy seated sleep mode — eyes closed, paws folded snugly.',
         emotion: 'sleepy',
         face_expression: 'sleepy',
         sound_effect: 'sleep',

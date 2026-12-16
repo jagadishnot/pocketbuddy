@@ -213,7 +213,14 @@ export class LivePcmAudioController {
     this.callbacks = callbacks;
   }
 
-  public async startMicrophone(): Promise<MediaStream> {
+  /**
+   * Step 1 (inside user gesture): requests microphone permission and unlocks AudioContexts
+   * without starting the live PCM stream yet.
+   */
+  public async prepareMicrophone(): Promise<MediaStream> {
+    if (this.micStream) {
+      return this.micStream;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Microphone capture is not supported in this browser.');
     }
@@ -228,17 +235,50 @@ export class LivePcmAudioController {
       },
     });
     this.micStream = stream;
+    for (const track of stream.getAudioTracks()) {
+      track.enabled = !this.micMuted;
+    }
     this.vad.reset();
 
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.inputCtx = new AudioCtx({ sampleRate: 16000 });
+    if (!this.inputCtx) {
+      this.inputCtx = new AudioCtx({ sampleRate: 16000 });
+    }
     if (this.inputCtx.state === 'suspended') {
       await this.inputCtx.resume();
     }
 
-    this.inputSource = this.inputCtx.createMediaStreamSource(stream);
+    this.ensureOutputContext();
+    if (this.outputCtx && this.outputCtx.state === 'suspended') {
+      await this.outputCtx.resume();
+    }
+
+    return stream;
+  }
+
+  /**
+   * Step 2 (called ONLY after Gemini Live WebSocket session emits ready / setupComplete):
+   * starts capturing and streaming 16 kHz PCM frames and output metering.
+   */
+  public async startStreaming(): Promise<void> {
+    if (!this.micStream || !this.inputCtx) {
+      await this.prepareMicrophone();
+    }
+    if (!this.micStream || !this.inputCtx) return;
+
+    if (this.inputCtx.state === 'suspended') {
+      await this.inputCtx.resume();
+    }
+
+    if (this.processorNode) {
+      // Already streaming
+      return;
+    }
+
+    this.vad.reset();
+    this.inputSource = this.inputCtx.createMediaStreamSource(this.micStream);
     // 1024 samples @ 16kHz ~= 64ms chunks for ultra-low Alexa-like capture latency
     this.processorNode = this.inputCtx.createScriptProcessor(1024, 1, 1);
     this.silentSink = this.inputCtx.createGain();
@@ -282,7 +322,29 @@ export class LivePcmAudioController {
 
     this.ensureOutputContext();
     this.startOutputMeterLoop();
+  }
 
+  /**
+   * Pauses PCM capture without releasing microphone permission (used during automatic reconnect).
+   */
+  public pauseStreaming(): void {
+    this.interruptPlayback();
+    this.vad.reset();
+    try {
+      this.processorNode?.disconnect();
+      this.inputSource?.disconnect();
+      this.silentSink?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.processorNode = null;
+    this.inputSource = null;
+    this.silentSink = null;
+  }
+
+  public async startMicrophone(): Promise<MediaStream> {
+    const stream = await this.prepareMicrophone();
+    await this.startStreaming();
     return stream;
   }
 

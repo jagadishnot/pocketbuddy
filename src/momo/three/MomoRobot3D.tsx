@@ -25,12 +25,12 @@ import { HardwareExplodedView } from './HardwareExplodedView';
 import { MomoArms } from './MomoArms';
 import { MomoBody } from './MomoBody';
 import { MomoHead } from './MomoHead';
+import { MomoLegs } from './MomoLegs';
 import {
   createMomoContactShadowTexture,
   detectMomoSoftwareGl,
   MOMO_PALETTE,
 } from './MomoMaterials';
-import { MomoTail } from './MomoTail';
 
 export interface MomoRobot3DProps {
   emotion: MomoEmotion;
@@ -67,17 +67,17 @@ const CAMERA_PRESETS: Record<
   MomoCameraPreset,
   { pos: [number, number, number]; target: [number, number, number] }
 > = {
-  hero: { pos: [-1.22, 1.38, 3.88], target: [0.10, 0.86, -0.04] },
-  front: { pos: [0, 1.08, 3.75], target: [0.06, 0.86, 0] },
-  face: { pos: [0.16, 1.32, 2.08], target: [0, 1.22, 0.18] },
-  hands: { pos: [0.32, 0.56, 1.48], target: [0, 0.42, 0.14] },
-  tail: { pos: [1.95, 1.12, -1.85], target: [0.22, 0.54, -0.35] },
-  side: { pos: [3.15, 1.12, 0.25], target: [0, 0.82, -0.1] },
-  rear: { pos: [-0.4, 1.02, -3.05], target: [0, 0.72, -0.22] },
-  top: { pos: [0.2, 3.65, 1.25], target: [0, 0.76, -0.08] },
-  pcb: { pos: [1.15, 0.78, 1.65], target: [0, 0.52, 0.02] },
-  exploded: { pos: [2.85, 1.92, 4.45], target: [0, 0.9, 0] },
-  dock: { pos: [-1.62, 1.48, 3.98], target: [0.06, 0.88, -0.05] },
+  hero: { pos: [-1.08, 1.14, 3.18], target: [0.04, 0.72, 0.0] },
+  front: { pos: [0, 0.86, 3.12], target: [0.0, 0.72, 0] },
+  face: { pos: [0.12, 1.18, 1.96], target: [0, 1.11, 0.22] },
+  hands: { pos: [0.28, 0.48, 1.38], target: [0, 0.38, 0.12] },
+  legs: { pos: [1.05, 0.28, 1.48], target: [0, 0.12, 0.04] },
+  side: { pos: [3.28, 0.86, 0.22], target: [0, 0.72, -0.02] },
+  rear: { pos: [-0.34, 0.86, -3.28], target: [0, 0.72, -0.08] },
+  top: { pos: [0.18, 3.22, 1.08], target: [0, 0.70, -0.04] },
+  pcb: { pos: [1.05, 0.68, 1.45], target: [0, 0.46, 0.02] },
+  exploded: { pos: [3.05, 1.78, 4.95], target: [0, 0.82, 0] },
+  dock: { pos: [-1.26, 1.16, 3.32], target: [0.04, 0.72, -0.02] },
 };
 
 const StudioEnvironment: React.FC = () => {
@@ -237,10 +237,30 @@ const MomoSceneContent: React.FC<MomoSceneContentProps> = ({
   onSelectHardware,
   isSoftwareGl,
 }) => {
+  const { invalidate } = useThree();
   const robotRootRef = useRef<THREE.Group>(null);
   const explodeRef = useRef(explodeTarget);
   const elapsedRef = useRef(0);
-  const dockLiftRef = useRef(chargingMode === 'wireless' ? 0.112 : 0);
+  const dockLiftRef = useRef(chargingMode === 'wireless' ? 0.088 : 0);
+
+  useEffect(() => {
+    invalidate();
+  }, [
+    invalidate,
+    emotion,
+    gesture,
+    headAction,
+    tailAction,
+    sleepMode,
+    travelMode,
+    blushBoost,
+    explodeTarget,
+    cadToolbar,
+    chargingMode,
+    powerFault,
+    cameraPreset,
+    cameraPresetNonce,
+  ]);
 
   const animStateRef = useRef<MomoAnimationState>(
     evaluateMomoAnimationState({
@@ -287,7 +307,7 @@ const MomoSceneContent: React.FC<MomoSceneContentProps> = ({
       cadToolbar.viewMode === 'cutaway' ? Math.max(explodeTarget, 0.28) : explodeTarget;
     explodeRef.current += (effectiveExplodeTarget - explodeRef.current) * expAlpha;
 
-    const targetLift = chargingMode === 'wireless' && effectiveExplodeTarget < 0.15 ? 0.112 : 0;
+    const targetLift = chargingMode === 'wireless' && effectiveExplodeTarget < 0.15 ? 0.088 : 0;
     dockLiftRef.current += (targetLift - dockLiftRef.current) * expAlpha;
 
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -334,7 +354,7 @@ const MomoSceneContent: React.FC<MomoSceneContentProps> = ({
 
     if (robotRootRef.current) {
       const st = animStateRef.current;
-      robotRootRef.current.position.y = dockLiftRef.current + st.bodyBobY + (st.chestLift ?? 0);
+      robotRootRef.current.position.y = dockLiftRef.current + st.bodyBobY;
       robotRootRef.current.rotation.x = st.bodyPitchX ?? 0;
       robotRootRef.current.rotation.z = st.bodyLeanX;
     }
@@ -396,14 +416,14 @@ const MomoSceneContent: React.FC<MomoSceneContentProps> = ({
         </mesh>
       </group>
 
-      {/* Dual Charging System (Cute Monkey-Shaped Wireless Dock + Wired USB-C Assembly) */}
+      {/* Dual Charging System (Compact Wireless Charging Cradle + Wired USB-C Assembly) */}
       <ChargingDock3D
         chargingMode={chargingMode}
         showDockAlways={cameraPreset === 'dock' || cadToolbar.showPowerSystem}
         batteryPercent={batteryPercent}
       />
 
-      {/* POCKETBUDDY AI – MOMO (LEGLESS BABY-MONKEY 3D ROBOT ASSEMBLY) */}
+      {/* POCKETBUDDY AI – MOMO (COMPACT MINI AI COMPANION 3D ASSEMBLY) */}
       <group ref={robotRootRef} name="pocketbuddy-momo-root">
         {!hideOuterBodyForInternal && (
           <>
@@ -416,6 +436,7 @@ const MomoSceneContent: React.FC<MomoSceneContentProps> = ({
               onPatCheek={onPatCheek}
             />
             <MomoBody
+              animStateRef={animStateRef}
               explodeRef={explodeRef}
               transparentShell={shellTransparent}
               sleepMode={sleepMode}
@@ -423,11 +444,7 @@ const MomoSceneContent: React.FC<MomoSceneContentProps> = ({
               onSelectChest={onTickleBelly}
             />
             <MomoArms animStateRef={animStateRef} explodeRef={explodeRef} />
-            <MomoTail
-              animStateRef={animStateRef}
-              explodeRef={explodeRef}
-              sleepMode={sleepMode}
-            />
+            <MomoLegs animStateRef={animStateRef} explodeRef={explodeRef} />
           </>
         )}
         <HardwareExplodedView

@@ -10,12 +10,12 @@ export interface VoiceBehaviorCue {
 
 /**
  * Pure deterministic mapper that synchronizes Momo's 3D face expression,
- * emotion-based monkey-paw hand pose, head movement, and tail wag with live spoken dialogue meaning.
+ * emotion-based rounded mitten-paw pose, head movement, and posture cues with live spoken dialogue meaning.
  */
 export function mapVoiceTranscriptToMomoBehavior(text: string): VoiceBehaviorCue {
   const lower = text.toLowerCase();
 
-  // Sleepy / Good night -> folded paws inward & curled tail
+  // Sleepy / Good night -> folded paws inward & seated tuck
   if (/\b(good night|goodnight|sleep well|bedtime|sweet dreams|sleepy|time for bed)\b/.test(lower)) {
     return {
       emotion: 'sleepy',

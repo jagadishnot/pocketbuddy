@@ -329,7 +329,7 @@ export function buildMomoVoiceSystemInstruction(
   const openTasks = db.listTasks().filter((t) => !t.completed);
 
   const personalityMap: Record<VoicePersonalityChoice, string> = {
-    cheerful: 'Warm, upbeat, friendly, and quick baby-monkey voice assistant.',
+    cheerful: 'Warm, upbeat, friendly, and quick mini AI companion voice assistant.',
     calm: 'Calm, crisp, reassuring, and unhurried voice assistant.',
     funny: 'Playful and witty, yet still ultra-fast and direct.',
     study_buddy: 'Sharp, encouraging study & coding tutor who keeps spoken steps bite-sized.',
@@ -381,7 +381,7 @@ export function buildMomoVoiceSystemInstruction(
       : 'No personal notes saved yet.';
 
   return [
-    'You are PocketBuddy AI — Momo, a fast, Alexa-like real-time voice personal assistant inside an adorable baby-monkey companion robot.',
+    'You are PocketBuddy AI — Momo, a fast, Alexa-like real-time voice personal assistant inside a cute compact mini AI companion robot.',
     `Personality: ${config.personality} — ${personalityMap[config.personality]}`,
     lengthMap[config.responseLength],
     `Humor: ${humorMap[config.humorLevel]}`,
@@ -627,8 +627,12 @@ export async function createOpenAIRealtimeSession(params: {
   return parseOpenAIRealtimeSecretPayload(rawBody, params.config.voiceName);
 }
 
+export const GEMINI_LIVE_WS_PATH = '/api/voice/gemini-live';
+
+const HEARTBEAT_INTERVAL_MS = 25_000;
+
 interface ClientLiveMessage {
-  type: 'start' | 'audio' | 'text' | 'update_config' | 'interrupt' | 'speech_end' | 'stop';
+  type: 'start' | 'audio' | 'text' | 'update_config' | 'interrupt' | 'speech_end' | 'stop' | 'ping';
   config?: unknown;
   data?: string;
   text?: string;
@@ -640,204 +644,325 @@ function safeSend(ws: WebSocket, payload: Record<string, unknown>): void {
   }
 }
 
-/**
- * Attaches the low-latency Gemini Live bidirectional WebSocket bridge at /api/voice/gemini-live.
- * Configured with fast VAD (360ms silence), START_OF_ACTIVITY_INTERRUPTS barge-in,
- * live mid-session sendContextUpdate, real SQLite assistant tools, and honest latency timing.
- */
-export function attachGeminiLiveWebSocket(
-  httpServer: http.Server,
-  db: MomoDatabase
-): WebSocketServer {
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+export function formatGeminiConnectError(err: unknown): {
+  code: string;
+  message: string;
+  setupInstructions?: string;
+} {
+  if (err instanceof ProviderConfigurationError) {
+    return {
+      code: err.code,
+      message: err.message,
+      setupInstructions: err.setupInstructions,
+    };
+  }
 
-  httpServer.on('upgrade', (request, socket, head) => {
-    const urlPath = (request.url || '').split('?')[0];
-    if (urlPath !== '/api/voice/gemini-live') {
+  let raw = err instanceof Error ? err.message : String(err || 'Failed to connect to Gemini Live API.');
+  let parsedCode: number | undefined;
+  let parsedStatus = '';
+
+  const firstBrace = raw.indexOf('{');
+  const lastBrace = raw.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      const parsed = JSON.parse(raw.slice(firstBrace, lastBrace + 1)) as {
+        error?: { code?: unknown; message?: unknown; status?: unknown };
+        code?: unknown;
+        message?: unknown;
+        status?: unknown;
+      };
+      const inner = parsed.error ?? parsed;
+      if (typeof inner.code === 'number') parsedCode = inner.code;
+      if (typeof inner.status === 'string') parsedStatus = inner.status;
+      if (typeof inner.message === 'string' && inner.message.trim()) {
+        raw = inner.message.trim();
+      }
+    } catch {
+      // ignore invalid JSON braces
+    }
+  }
+
+  const lower = `${parsedCode ?? ''} ${parsedStatus} ${raw}`.toLowerCase();
+  if (
+    parsedCode === 503 ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded')
+  ) {
+    return {
+      code: 'GEMINI_HIGH_DEMAND',
+      message:
+        'Gemini Live is currently experiencing high demand (503 UNAVAILABLE). Please tap Reconnect shortly.',
+      setupInstructions:
+        'Spikes in demand are usually temporary. Tap Reconnect in a few seconds, or switch Voice Provider to OpenAI Realtime if configured.',
+    };
+  }
+  if (lower.includes('api_key_invalid') || lower.includes('api key not valid') || parsedCode === 401 || lower.includes('401')) {
+    return {
+      code: 'GEMINI_API_KEY_INVALID',
+      message: 'Gemini Live authentication failed: GEMINI_API_KEY was rejected by Google.',
+      setupInstructions: 'Verify GEMINI_API_KEY in your server environment (or Vercel Environment Variables) and redeploy.',
+    };
+  }
+  if (lower.includes('permission_denied') || parsedCode === 403 || lower.includes('403')) {
+    return {
+      code: 'GEMINI_PERMISSION_DENIED',
+      message: 'Gemini Live returned PERMISSION_DENIED (403) for the configured server API key.',
+      setupInstructions: 'Check that your GEMINI_API_KEY has Gemini Live API access enabled.',
+    };
+  }
+  if (lower.includes('not_found') || parsedCode === 404 || lower.includes('404')) {
+    return {
+      code: 'GEMINI_MODEL_UNAVAILABLE',
+      message: `Gemini Live model "${GEMINI_LIVE_MODEL}" returned NOT_FOUND (404) on v1beta.`,
+      setupInstructions: 'Ensure @google/genai is up to date and apiVersion is v1beta.',
+    };
+  }
+  if (lower.includes('resource_exhausted') || parsedCode === 429 || lower.includes('429') || lower.includes('quota')) {
+    return {
+      code: 'GEMINI_QUOTA_EXCEEDED',
+      message: 'Gemini Live quota was exceeded (429 RESOURCE_EXHAUSTED).',
+      setupInstructions: 'Wait briefly or check your Gemini API billing/quota limits.',
+    };
+  }
+  return {
+    code: 'GEMINI_LIVE_CONNECT_FAILED',
+    message: raw,
+  };
+}
+
+/**
+ * Handles an upgraded WebSocket client connected to /api/voice/gemini-live.
+ * Shared by both the Express standalone server (server.ts) and the Vercel Fluid Compute
+ * WebSocket Function (api/voice/gemini-live.ts).
+ */
+export function handleGeminiLiveClientSocket(
+  ws: WebSocket,
+  db: MomoDatabase,
+  meta?: { remoteAddress?: string; origin?: string }
+): void {
+  const connId = `gl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  console.info(
+    `[Momo Voice WS ${connId}] Client WebSocket connected (origin=${meta?.origin ?? 'same-origin'}, remote=${meta?.remoteAddress ?? 'unknown'})`
+  );
+
+  let liveSession: Awaited<ReturnType<GoogleGenAI['live']['connect']>> | null = null;
+  let sessionReady = false;
+  let isClosing = false;
+  let isAlive = true;
+  let currentOutputTranscript = '';
+  let currentInputTranscript = '';
+  let turnStartedAt: number | null = null;
+  let firstAudioSentForTurn = false;
+  let suppressingStaleAudio = false;
+
+  const heartbeat = setInterval(() => {
+    if (ws.readyState !== WebSocket.OPEN) {
+      clearInterval(heartbeat);
+      return;
+    }
+    if (!isAlive) {
+      console.warn(`[Momo Voice WS ${connId}] Client heartbeat timeout; terminating socket.`);
+      ws.terminate();
+      return;
+    }
+    isAlive = false;
+    try {
+      ws.ping();
+    } catch {
+      // ignore
+    }
+  }, HEARTBEAT_INTERVAL_MS);
+
+  ws.on('pong', () => {
+    isAlive = true;
+  });
+
+  const closeSession = (reasonLabel = 'client_closed') => {
+    if (isClosing) return;
+    isClosing = true;
+    sessionReady = false;
+    clearInterval(heartbeat);
+    if (liveSession) {
+      try {
+        liveSession.close();
+      } catch {
+        // Ignore already-closed live session
+      }
+      liveSession = null;
+    }
+    console.info(`[Momo Voice WS ${connId}] Session cleaned up (${reasonLabel}).`);
+  };
+
+  const handleLiveServerMessage = (message: LiveServerMessage) => {
+    if (ws.readyState !== WebSocket.OPEN) return;
+
+    if (message.setupComplete) {
+      sessionReady = true;
+      console.info(`[Momo Voice WS ${connId}] Gemini Live setupComplete (model=${GEMINI_LIVE_MODEL}).`);
+      safeSend(ws, {
+        type: 'ready',
+        model: GEMINI_LIVE_MODEL,
+        provider: 'gemini_live',
+      });
+    }
+
+    const serverContent = message.serverContent;
+    if (serverContent) {
+      if (serverContent.interrupted) {
+        currentOutputTranscript = '';
+        firstAudioSentForTurn = false;
+        suppressingStaleAudio = false;
+        safeSend(ws, { type: 'interrupted' });
+      }
+
+      const inputText = serverContent.inputTranscription?.text;
+      if (inputText) {
+        // New user speech immediately clears any client-side stale audio suppression
+        suppressingStaleAudio = false;
+        currentInputTranscript += inputText;
+        if (turnStartedAt === null) {
+          turnStartedAt = Date.now();
+        }
+        safeSend(ws, {
+          type: 'input_transcript',
+          delta: inputText,
+          text: currentInputTranscript.trim(),
+        });
+      }
+
+      const outputText = serverContent.outputTranscription?.text;
+      if (outputText && !suppressingStaleAudio) {
+        currentOutputTranscript += outputText;
+        safeSend(ws, {
+          type: 'output_transcript',
+          delta: outputText,
+          text: currentOutputTranscript.trim(),
+        });
+      }
+
+      const parts = serverContent.modelTurn?.parts;
+      if (Array.isArray(parts) && !suppressingStaleAudio) {
+        for (const part of parts) {
+          if (part.inlineData?.data && part.inlineData.mimeType?.startsWith('audio/')) {
+            if (!firstAudioSentForTurn) {
+              firstAudioSentForTurn = true;
+              if (turnStartedAt !== null) {
+                const firstAudioMs = Math.max(0, Date.now() - turnStartedAt);
+                safeSend(ws, { type: 'latency', serverFirstAudioMs: firstAudioMs });
+              }
+            }
+            safeSend(ws, {
+              type: 'audio',
+              data: part.inlineData.data,
+              mimeType: part.inlineData.mimeType,
+            });
+          }
+        }
+      }
+
+      if (serverContent.turnComplete) {
+        const finalIn = currentInputTranscript.trim();
+        const finalOut = suppressingStaleAudio ? '' : currentOutputTranscript.trim();
+        safeSend(ws, {
+          type: 'turn_complete',
+          inputText: finalIn,
+          outputText: finalOut,
+        });
+        currentInputTranscript = '';
+        currentOutputTranscript = '';
+        turnStartedAt = null;
+        firstAudioSentForTurn = false;
+        suppressingStaleAudio = false;
+      }
+    }
+
+    const fnCalls = message.toolCall?.functionCalls;
+    if (Array.isArray(fnCalls) && fnCalls.length > 0 && liveSession) {
+      const functionResponses = [];
+      for (const call of fnCalls) {
+        const outcome = executeVoiceAssistantTool(
+          db,
+          call.name ?? '',
+          (call.args ?? {}) as Record<string, unknown>
+        );
+
+        if (outcome.pendingConfirmation) {
+          safeSend(ws, {
+            type: 'pending_confirmation',
+            confirmation: outcome.pendingConfirmation,
+          });
+        } else {
+          safeSend(ws, {
+            type: 'tool_event',
+            toolName: outcome.toolName,
+            status: outcome.status,
+            summary: outcome.summary,
+            mutatedDb: outcome.mutatedDb,
+          });
+        }
+
+        functionResponses.push({
+          id: call.id ?? call.name ?? 'tool',
+          name: call.name ?? outcome.toolName,
+          response: outcome.responsePayload,
+        });
+      }
+
+      try {
+        liveSession.sendToolResponse({ functionResponses });
+      } catch (err) {
+        console.error(`[Momo Voice WS ${connId}] sendToolResponse failed:`, err);
+        safeSend(ws, {
+          type: 'error',
+          code: 'TOOL_RESPONSE_FAILED',
+          message: err instanceof Error ? err.message : 'Failed to return tool response.',
+        });
+      }
+    }
+  };
+
+  ws.on('message', async (raw) => {
+    isAlive = true;
+    let msg: ClientLiveMessage;
+    try {
+      msg = JSON.parse(raw.toString()) as ClientLiveMessage;
+    } catch {
+      safeSend(ws, {
+        type: 'error',
+        code: 'INVALID_PAYLOAD',
+        message: 'Voice frame must be valid JSON.',
+      });
       return;
     }
 
-    wss.handleUpgrade(request, socket, head, (ws) => {
-      wss.emit('connection', ws, request);
-    });
-  });
+    if (msg.type === 'ping') {
+      safeSend(ws, { type: 'pong', ts: Date.now() });
+      return;
+    }
 
-  wss.on('connection', (ws) => {
-    let liveSession: Awaited<ReturnType<GoogleGenAI['live']['connect']>> | null = null;
-    let isClosing = false;
-    let currentOutputTranscript = '';
-    let currentInputTranscript = '';
-    let turnStartedAt: number | null = null;
-    let firstAudioSentForTurn = false;
-    let suppressingStaleAudio = false;
-
-    const closeSession = () => {
-      if (isClosing) return;
-      isClosing = true;
+    if (msg.type === 'start') {
+      sessionReady = false;
       if (liveSession) {
         try {
           liveSession.close();
         } catch {
-          // Ignore already-closed live session
+          // ignore
         }
         liveSession = null;
       }
-    };
 
-    const handleLiveServerMessage = (message: LiveServerMessage) => {
-      if (ws.readyState !== WebSocket.OPEN) return;
+      const config = sanitizeVoiceConfig(msg.config, 'gemini_live');
+      console.info(
+        `[Momo Voice WS ${connId}] Initializing Gemini Live (model=${GEMINI_LIVE_MODEL}, voice=${config.voiceName}, lang=${config.language}, length=${config.responseLength})`
+      );
 
-      if (message.setupComplete) {
-        safeSend(ws, {
-          type: 'ready',
-          model: GEMINI_LIVE_MODEL,
-          provider: 'gemini_live',
-        });
-      }
-
-      const serverContent = message.serverContent;
-      if (serverContent) {
-        if (serverContent.interrupted) {
-          currentOutputTranscript = '';
-          firstAudioSentForTurn = false;
-          suppressingStaleAudio = false;
-          safeSend(ws, { type: 'interrupted' });
-        }
-
-        const inputText = serverContent.inputTranscription?.text;
-        if (inputText) {
-          // New user speech immediately clears any client-side stale audio suppression
-          suppressingStaleAudio = false;
-          currentInputTranscript += inputText;
-          if (turnStartedAt === null) {
-            turnStartedAt = Date.now();
-          }
-          safeSend(ws, {
-            type: 'input_transcript',
-            delta: inputText,
-            text: currentInputTranscript.trim(),
-          });
-        }
-
-        const outputText = serverContent.outputTranscription?.text;
-        if (outputText && !suppressingStaleAudio) {
-          currentOutputTranscript += outputText;
-          safeSend(ws, {
-            type: 'output_transcript',
-            delta: outputText,
-            text: currentOutputTranscript.trim(),
-          });
-        }
-
-        const parts = serverContent.modelTurn?.parts;
-        if (Array.isArray(parts) && !suppressingStaleAudio) {
-          for (const part of parts) {
-            if (part.inlineData?.data && part.inlineData.mimeType?.startsWith('audio/')) {
-              if (!firstAudioSentForTurn) {
-                firstAudioSentForTurn = true;
-                if (turnStartedAt !== null) {
-                  const firstAudioMs = Math.max(0, Date.now() - turnStartedAt);
-                  safeSend(ws, { type: 'latency', serverFirstAudioMs: firstAudioMs });
-                }
-              }
-              safeSend(ws, {
-                type: 'audio',
-                data: part.inlineData.data,
-                mimeType: part.inlineData.mimeType,
-              });
-            }
-          }
-        }
-
-        if (serverContent.turnComplete) {
-          const finalIn = currentInputTranscript.trim();
-          const finalOut = suppressingStaleAudio ? '' : currentOutputTranscript.trim();
-          safeSend(ws, {
-            type: 'turn_complete',
-            inputText: finalIn,
-            outputText: finalOut,
-          });
-          currentInputTranscript = '';
-          currentOutputTranscript = '';
-          turnStartedAt = null;
-          firstAudioSentForTurn = false;
-          suppressingStaleAudio = false;
-        }
-      }
-
-      const fnCalls = message.toolCall?.functionCalls;
-      if (Array.isArray(fnCalls) && fnCalls.length > 0 && liveSession) {
-        const functionResponses = [];
-        for (const call of fnCalls) {
-          const outcome = executeVoiceAssistantTool(
-            db,
-            call.name ?? '',
-            (call.args ?? {}) as Record<string, unknown>
-          );
-
-          if (outcome.pendingConfirmation) {
-            safeSend(ws, {
-              type: 'pending_confirmation',
-              confirmation: outcome.pendingConfirmation,
-            });
-          } else {
-            safeSend(ws, {
-              type: 'tool_event',
-              toolName: outcome.toolName,
-              status: outcome.status,
-              summary: outcome.summary,
-              mutatedDb: outcome.mutatedDb,
-            });
-          }
-
-          functionResponses.push({
-            id: call.id ?? call.name ?? 'tool',
-            name: call.name ?? outcome.toolName,
-            response: outcome.responsePayload,
-          });
-        }
-
-        try {
-          liveSession.sendToolResponse({ functionResponses });
-        } catch (err) {
-          safeSend(ws, {
-            type: 'error',
-            code: 'TOOL_RESPONSE_FAILED',
-            message: err instanceof Error ? err.message : 'Failed to return tool response.',
-          });
-        }
-      }
-    };
-
-    ws.on('message', async (raw) => {
-      let msg: ClientLiveMessage;
       try {
-        msg = JSON.parse(raw.toString()) as ClientLiveMessage;
-      } catch {
-        safeSend(ws, {
-          type: 'error',
-          code: 'INVALID_PAYLOAD',
-          message: 'Voice frame must be valid JSON.',
-        });
-        return;
-      }
+        const liveAi = getGeminiLiveClient();
+        const systemInstruction = buildMomoVoiceSystemInstruction(config, db);
 
-      if (msg.type === 'start') {
-        if (liveSession) {
-          try {
-            liveSession.close();
-          } catch {
-            // ignore
-          }
-          liveSession = null;
-        }
-
-        const config = sanitizeVoiceConfig(msg.config, 'gemini_live');
-        try {
-          const liveAi = getGeminiLiveClient();
-          const systemInstruction = buildMomoVoiceSystemInstruction(config, db);
-
-          liveSession = await liveAi.live.connect({
+        const openLiveSession = () =>
+          liveAi.live.connect({
             model: GEMINI_LIVE_MODEL,
             config: {
               responseModalities: [Modality.AUDIO],
@@ -865,6 +990,7 @@ export function attachGeminiLiveWebSocket(
             },
             callbacks: {
               onopen: () => {
+                console.info(`[Momo Voice WS ${connId}] Upstream Gemini Live socket opened.`);
                 safeSend(ws, { type: 'session_opened', model: GEMINI_LIVE_MODEL });
               },
               onmessage: (serverMsg) => {
@@ -875,112 +1001,196 @@ export function attachGeminiLiveWebSocket(
                   event && typeof event === 'object' && 'message' in event
                     ? String((event as { message?: unknown }).message ?? 'Gemini Live socket error')
                     : 'Gemini Live connection error.';
+                const formatted = formatGeminiConnectError(new Error(detail));
+                console.error(`[Momo Voice WS ${connId}] Upstream Gemini Live error:`, formatted.message);
                 safeSend(ws, {
                   type: 'error',
-                  code: 'GEMINI_LIVE_ERROR',
-                  message: detail,
+                  code: formatted.code,
+                  message: formatted.message,
+                  setupInstructions: formatted.setupInstructions,
                 });
               },
               onclose: (event) => {
+                const closeCode =
+                  event && typeof event === 'object' && 'code' in event
+                    ? Number((event as { code?: unknown }).code)
+                    : undefined;
                 const reason =
                   event && typeof event === 'object' && 'reason' in event
                     ? String((event as { reason?: unknown }).reason ?? '')
                     : '';
+                console.info(
+                  `[Momo Voice WS ${connId}] Upstream Gemini Live closed (code=${closeCode ?? 'unknown'}, reason="${reason || 'none'}").`
+                );
                 liveSession = null;
+                sessionReady = false;
                 safeSend(ws, {
                   type: 'closed',
+                  closeCode,
                   reason: reason || 'Gemini Live session closed.',
                 });
               },
             },
           });
-        } catch (err) {
-          if (err instanceof ProviderConfigurationError) {
-            safeSend(ws, {
-              type: 'error',
-              code: err.code,
-              message: err.message,
-              setupInstructions: err.setupInstructions,
-            });
-          } else {
-            safeSend(ws, {
-              type: 'error',
-              code: 'GEMINI_LIVE_CONNECT_FAILED',
-              message:
-                err instanceof Error ? err.message : 'Failed to connect to Gemini Live API.',
-            });
+
+        let openedSession: Awaited<ReturnType<GoogleGenAI['live']['connect']>>;
+        try {
+          openedSession = await openLiveSession();
+        } catch (firstErr) {
+          const firstFormatted = formatGeminiConnectError(firstErr);
+          const isTransient =
+            firstFormatted.code === 'GEMINI_HIGH_DEMAND' ||
+            firstFormatted.code === 'GEMINI_QUOTA_EXCEEDED';
+          if (!isTransient || isClosing || ws.readyState !== WebSocket.OPEN) {
+            throw firstErr;
           }
-          ws.close();
+          console.warn(
+            `[Momo Voice WS ${connId}] Transient Gemini Live connect error (${firstFormatted.code}); retrying once.`
+          );
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          if (isClosing || ws.readyState !== WebSocket.OPEN) return;
+          openedSession = await openLiveSession();
         }
-        return;
-      }
 
-      if (msg.type === 'audio' && typeof msg.data === 'string' && liveSession) {
-        try {
-          liveSession.sendRealtimeInput({
-            audio: {
-              data: msg.data,
-              mimeType: 'audio/pcm;rate=16000',
-            },
-          });
-        } catch {
-          // Session might be closing
+        // Guard against client disconnecting while connect() was awaiting
+        if (isClosing || ws.readyState !== WebSocket.OPEN) {
+          try {
+            openedSession.close();
+          } catch {
+            // ignore
+          }
+          return;
         }
-        return;
+        liveSession = openedSession;
+      } catch (err) {
+        const formatted = formatGeminiConnectError(err);
+        console.error(
+          `[Momo Voice WS ${connId}] Gemini Live connect failed (code=${formatted.code}):`,
+          formatted.message
+        );
+        safeSend(ws, {
+          type: 'error',
+          code: formatted.code,
+          message: formatted.message,
+          setupInstructions: formatted.setupInstructions,
+        });
+        ws.close(1011, formatted.code);
       }
+      return;
+    }
 
-      if (msg.type === 'speech_end') {
-        turnStartedAt = Date.now();
-        firstAudioSentForTurn = false;
-        suppressingStaleAudio = false;
-        return;
+    if (msg.type === 'audio' && typeof msg.data === 'string') {
+      // Strictly gate audio frames until Gemini Live setupComplete has succeeded
+      if (!liveSession || !sessionReady) return;
+      try {
+        liveSession.sendRealtimeInput({
+          audio: {
+            data: msg.data,
+            mimeType: 'audio/pcm;rate=16000',
+          },
+        });
+      } catch {
+        // Session might be closing
       }
+      return;
+    }
 
-      if (msg.type === 'interrupt') {
-        // Immediately stop forwarding stale audio from the interrupted model turn;
-        // Gemini Live's START_OF_ACTIVITY_INTERRUPTS cancels generation as new speech streams in.
-        suppressingStaleAudio = true;
-        currentOutputTranscript = '';
-        firstAudioSentForTurn = false;
-        turnStartedAt = Date.now();
-        return;
-      }
+    if (msg.type === 'speech_end') {
+      turnStartedAt = Date.now();
+      firstAudioSentForTurn = false;
+      suppressingStaleAudio = false;
+      return;
+    }
 
-      if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim() && liveSession) {
-        suppressingStaleAudio = false;
-        turnStartedAt = Date.now();
-        firstAudioSentForTurn = false;
-        try {
-          liveSession.sendRealtimeInput({ text: msg.text.trim() });
-        } catch (err) {
-          safeSend(ws, {
-            type: 'error',
-            code: 'SEND_TEXT_FAILED',
-            message: err instanceof Error ? err.message : 'Failed to send text turn.',
-          });
-        }
-        return;
-      }
+    if (msg.type === 'interrupt') {
+      // Immediately stop forwarding stale audio from the interrupted model turn;
+      // Gemini Live's START_OF_ACTIVITY_INTERRUPTS cancels generation as new speech streams in.
+      suppressingStaleAudio = true;
+      currentOutputTranscript = '';
+      firstAudioSentForTurn = false;
+      turnStartedAt = Date.now();
+      return;
+    }
 
-      if (msg.type === 'update_config' && liveSession) {
-        const config = sanitizeVoiceConfig(msg.config, 'gemini_live');
-        const systemInstruction = buildMomoVoiceSystemInstruction(config, db);
-        try {
-          liveSession.sendContextUpdate({ systemInstruction });
-        } catch {
-          // Fallback non-fatal if mid-turn context update fails
-        }
-        return;
+    if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim() && liveSession && sessionReady) {
+      suppressingStaleAudio = false;
+      turnStartedAt = Date.now();
+      firstAudioSentForTurn = false;
+      try {
+        liveSession.sendRealtimeInput({ text: msg.text.trim() });
+      } catch (err) {
+        console.error(`[Momo Voice WS ${connId}] sendRealtimeInput(text) failed:`, err);
+        safeSend(ws, {
+          type: 'error',
+          code: 'SEND_TEXT_FAILED',
+          message: err instanceof Error ? err.message : 'Failed to send text turn.',
+        });
       }
+      return;
+    }
 
-      if (msg.type === 'stop') {
-        closeSession();
-        ws.close();
+    if (msg.type === 'update_config' && liveSession && sessionReady) {
+      const config = sanitizeVoiceConfig(msg.config, 'gemini_live');
+      const systemInstruction = buildMomoVoiceSystemInstruction(config, db);
+      try {
+        liveSession.sendContextUpdate({ systemInstruction });
+      } catch {
+        // Fallback non-fatal if mid-turn context update fails
       }
+      return;
+    }
+
+    if (msg.type === 'stop') {
+      closeSession('client_stop');
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.close(1000, 'Client ended conversation');
+      }
+    }
+  });
+
+  ws.on('close', (code, reasonBuf) => {
+    const reason = reasonBuf ? reasonBuf.toString() : '';
+    console.info(
+      `[Momo Voice WS ${connId}] Client WebSocket closed (code=${code}, reason="${reason || 'none'}").`
+    );
+    closeSession(`ws_close_${code}`);
+  });
+
+  ws.on('error', (err) => {
+    console.error(`[Momo Voice WS ${connId}] Client WebSocket error:`, err);
+    closeSession('ws_error');
+  });
+}
+
+/**
+ * Attaches the low-latency Gemini Live bidirectional WebSocket bridge at /api/voice/gemini-live.
+ * Configured with fast VAD (360ms silence), START_OF_ACTIVITY_INTERRUPTS barge-in,
+ * live mid-session sendContextUpdate, real SQLite assistant tools, keepalive heartbeat,
+ * and honest latency timing.
+ */
+export function attachGeminiLiveWebSocket(
+  httpServer: http.Server,
+  db: MomoDatabase,
+  options?: { matchAnyPath?: boolean }
+): WebSocketServer {
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+
+  httpServer.on('upgrade', (request, socket, head) => {
+    const urlPath = (request.url || '').split('?')[0];
+    if (!options?.matchAnyPath && urlPath !== GEMINI_LIVE_WS_PATH) {
+      return;
+    }
+
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      wss.emit('connection', ws, request);
     });
+  });
 
-    ws.on('close', closeSession);
-    ws.on('error', closeSession);
+  wss.on('connection', (ws, request) => {
+    handleGeminiLiveClientSocket(ws, db, {
+      remoteAddress: request.socket?.remoteAddress,
+      origin: typeof request.headers.origin === 'string' ? request.headers.origin : undefined,
+    });
   });
 
   return wss;

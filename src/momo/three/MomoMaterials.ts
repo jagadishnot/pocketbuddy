@@ -6,16 +6,19 @@ import * as THREE from 'three';
  * soft charcoal elastomer pads, and refined cyan/violet LED accents.
  */
 export const MOMO_PALETTE = {
-  pearlWhite: '#f4f1ec',
+  pearlWhite: '#f5f2ed',
   pearlCream: '#ebe5dc',
-  pawGroove: '#dfd6ca',
+  pawGroove: '#2a303f',
+  pawDarkShell: '#1d222c',
+  pawPadSlate: '#6c7484',
   pawPadPink: '#f6a2b4',
   pawPadCoral: '#ef869b',
   warmCopper: '#c97b53',
   deepCopper: '#965435',
   obsidianGlass: '#080b12',
-  graphiteBody: '#1e2433',
-  softPad: '#222836',
+  graphiteBody: '#1b202c',
+  softPad: '#161a24',
+  heartGlow: '#fff7ed',
   cyanLed: '#22d3ee',
   violetLed: '#a78bfa',
   studioBg: '#0c1018',

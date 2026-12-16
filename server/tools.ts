@@ -50,22 +50,22 @@ const MOMO_KNOWLEDGE_BASE = [
   {
     topic: 'PocketBuddy AI Momo Robot Dimensions & Mass',
     content:
-      'Conceptual legless baby-monkey desktop companion: 160–180 mm height (default 172 mm), 130–150 mm width (default 148 mm), 120–140 mm depth (default 132 mm), target weight 400–700 g (conceptual, unvalidated).',
+      'Conceptual compact mini AI companion robot: ~125 mm height (105–155 mm range), ~90 mm width (75–115 mm range), ~80 mm depth (65–105 mm range), target weight 250–400 g (360 g nominal conceptual mass, unvalidated).',
   },
   {
     topic: 'Compute & Embedded Architecture',
     content:
-      'Conceptual dual-processor design pairing a Raspberry Pi Zero 2 W AI companion board with an ESP32-S3 real-time motion and 60 fps OLED display controller over UART/SPI.',
+      'Conceptual dual-processor design pairing a Raspberry Pi Zero 2 W AI companion board with an ESP32-S3 real-time motion controller for head, arms, rounded mitten paws, articulated legs, and 60 fps OLED face display.',
   },
   {
     topic: 'Power & Dual Charging Architecture',
     content:
-      'Conceptual 3.7V single-cell Li-Po battery pack (~2400 mAh / 8.9 Wh) protected by an inline BMS circuit, supporting rear 5V/2A USB-C wired charging and 5W Qi inductive wireless charging via the monkey charging dock. All displayed telemetry is simulated.',
+      'Conceptual 3.7V single-cell Li-Po battery pack (~1600 mAh / 5.92 Wh) protected by an inline BMS circuit, supporting rear 5V/2A USB-C wired charging and 5W Qi inductive wireless charging via the compact charging cradle. All displayed telemetry is simulated.',
   },
   {
     topic: 'Personalized Adaptive Gesture & Expression Learning',
     content:
-      'Feedback-driven weighted preference scoring prototype that adapts Momo’s gesture intensity, animation speed, tail liveliness, and preferred expressions/gestures from user Like/Dislike ratings.',
+      'Feedback-driven weighted preference scoring prototype that adapts Momo’s gesture intensity, animation speed, and preferred expressions/postures from user Like/Dislike ratings.',
   },
 ];
 

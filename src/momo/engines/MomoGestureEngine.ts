@@ -6,6 +6,7 @@ import type {
   MomoGesture,
   MomoHandJoints,
   MomoHeadAction,
+  MomoLegJoints,
   MomoTailAction,
 } from '../types';
 import { dampTailSegments, evaluateMomoTail } from './MomoTailAnimationEngine';
@@ -18,39 +19,84 @@ export interface MomoGestureMeta {
   safetyNote?: string;
 }
 
-export const DEFAULT_IDLE_GESTURE: MomoGesture = 'hands_on_hips';
+export const DEFAULT_IDLE_GESTURE: MomoGesture = 'standing_idle';
 export const DEFAULT_POSE_TRANSITION_MS = 480;
 export const MIN_POSE_TRANSITION_MS = 300;
 export const MAX_POSE_TRANSITION_MS = 700;
 
 export const MOMO_ARM_DIMENSIONS = {
-  shoulderOffset: [0.375, 0.585, 0.045] as const,
-  upperArmLen: 0.195,
-  forearmLen: 0.168,
-  wristToPalmLen: 0.072,
-  waistRx: 0.455,
-  waistRz: 0.428,
+  shoulderOffset: [0.284, 0.58, 0.016] as const,
+  upperArmLen: 0.098,
+  forearmLen: 0.084,
+  wristToPalmLen: 0.064,
+  waistRx: 0.354,
+  waistRz: 0.312,
+};
+
+export const MOMO_LEG_LIMITS = {
+  hipPitch: [-1.45, 0.45] as const,
+  hipRoll: [-0.35, 0.45] as const,
+  kneeFlex: [0.0, 1.45] as const,
+  anklePitch: [-0.45, 0.55] as const,
+  ankleRoll: [-0.32, 0.32] as const,
+  footYaw: [-0.36, 0.36] as const,
 };
 
 export const MOMO_GESTURE_LIBRARY: MomoGestureMeta[] = [
-  // Primary Default Idle + 15 Emotion-Based Hand Poses
+  // Primary Default Standing & Sitting Postures + Emotion-Based Poses
+  {
+    id: 'standing_idle',
+    label: 'Standing Idle (Default)',
+    emotionGroup: 'Neutral / Idle',
+    description: 'Default compact standing pose with cute little standing bounce, relaxed arms, and grounded oval feet',
+  },
+  {
+    id: 'sitting_idle',
+    label: 'Sitting Idle',
+    emotionGroup: 'Relaxed / Seated',
+    description: 'Cute compact seated posture with chubby legs extended forward and relaxed arms',
+  },
+  {
+    id: 'walking',
+    label: 'Walking Simulation',
+    emotionGroup: 'Locomotion',
+    description: 'Playful alternating chubby-leg stride with coordinated arm swing and oval foot roll',
+  },
+  {
+    id: 'happy_bounce',
+    label: 'Happy Bounce',
+    emotionGroup: 'Joyful Motion',
+    description: 'Bouncy knee flex and joyful hop with cheerful lifted paws',
+  },
+  {
+    id: 'happy_foot_wiggle',
+    label: 'Happy Foot Wiggle',
+    emotionGroup: 'Joyful Motion',
+    description: 'Playful alternating chubby foot taps and happy oval-foot wiggles',
+  },
+  {
+    id: 'excited_jump',
+    label: 'Excited Jump',
+    emotionGroup: 'Joyful Motion',
+    description: 'Tiny excited anticipation crouch, safe baby-robot hop, and cushioned landing',
+  },
   {
     id: 'hands_on_hips',
-    label: 'Hands on Hips (Idle)',
-    emotionGroup: 'Neutral / Idle',
-    description: 'Default confident cute baby-monkey pose with both rounded paws resting on hips',
+    label: 'Hands on Hips',
+    emotionGroup: 'Confident Idle',
+    description: 'Playful confident companion pose with both rounded paws resting on hips',
   },
   {
     id: 'wave_one_hand_other_on_hip',
     label: 'Happy Wave + Hip',
     emotionGroup: 'Happy',
-    description: 'One rounded paw lifted in a cheerful wave while the other paw rests on hip',
+    description: 'One rounded mitten paw lifted in a cheerful wave while the other rests near hip',
   },
   {
     id: 'excited_both_paws_up',
     label: 'Excited Paws Up',
     emotionGroup: 'Excited',
-    description: 'Both baby-monkey paws raised joyfully upward with celebratory bounce',
+    description: 'Both rounded paws raised joyfully upward with celebratory bounce',
   },
   {
     id: 'laugh_cover_mouth_other_on_hip',
@@ -92,7 +138,7 @@ export const MOMO_GESTURE_LIBRARY: MomoGestureMeta[] = [
     id: 'surprised_paws_near_cheeks',
     label: 'Surprised Cheeks',
     emotionGroup: 'Surprised',
-    description: 'Both rounded paws raised near the cheeks with elbows outward and wide eyes',
+    description: 'Both rounded paws raised near the cheeks with elbows outward and wide OLED eyes',
   },
   {
     id: 'greeting_wave_other_on_hip',
@@ -110,7 +156,7 @@ export const MOMO_GESTURE_LIBRARY: MomoGestureMeta[] = [
     id: 'celebration',
     label: 'Celebration Bounce',
     emotionGroup: 'Celebration',
-    description: 'Both paws raised high with joyful bouncing movement and happy tail',
+    description: 'Both paws raised high with joyful bouncing knees and happy hop',
   },
   {
     id: 'warning_caution_other_on_hip',
@@ -122,20 +168,20 @@ export const MOMO_GESTURE_LIBRARY: MomoGestureMeta[] = [
     id: 'hands_fold',
     label: 'Sleepy / Travel Fold',
     emotionGroup: 'Sleepy',
-    description: 'Both paws relaxed and folded inward snugly for sleep or travel safety',
+    description: 'Seated cozy sleep or travel posture with both paws tucked snugly inward',
   },
-  // Classic Cute Monkey Paw Interactions (Preserved)
-  { id: 'wave', label: 'Cute Wave', description: 'Friendly right-paw high wave with left paw on hip' },
-  { id: 'hug', label: 'Two-Paw Hug', description: 'Both baby-monkey paws open warmly for a hug' },
-  { id: 'thumbs_up', label: 'Thumbs-Up', description: 'Chubby paw thumbs-up with other paw on hip' },
+  // Classic Cute Companion Paw Interactions
+  { id: 'wave', label: 'Cute Wave', description: 'Friendly right-paw high wave with left paw relaxed' },
+  { id: 'hug', label: 'Two-Paw Hug', description: 'Both rounded mitten paws open warmly for a hug' },
+  { id: 'thumbs_up', label: 'Thumbs-Up', description: 'Cute mitten paw thumbs-up with other paw on hip' },
   { id: 'heart_gesture', label: 'Heart Gesture', description: 'Both rounded paws arched together into a heart' },
   { id: 'peekaboo', label: 'Peekaboo', description: 'Both plush paws cover Momo’s face then open wide' },
-  { id: 'clapping', label: 'Clapping', description: 'Joyful rhythmic two-paw baby-monkey claps' },
+  { id: 'clapping', label: 'Clapping', description: 'Joyful rhythmic two-paw claps' },
   { id: 'petting', label: 'Petting Gesture', description: 'Gentle curved-paw affectionate petting motion' },
-  { id: 'holding_object', label: 'Hold Mini Orb', description: 'Cupped baby-monkey paw holding a glowing orb' },
+  { id: 'holding_object', label: 'Hold Mini Orb', description: 'Cupped mitten paw holding a glowing orb' },
   { id: 'pointing', label: 'Pointing', description: 'Attentive stubby-finger point with other paw on hip' },
   { id: 'open_palm', label: 'Open Paws', description: 'Welcoming open pink-pad palm offer' },
-  { id: 'gentle_greeting', label: 'Gentle Greeting', description: 'Soft warm bow & paw wave with other paw on hip' },
+  { id: 'gentle_greeting', label: 'Gentle Greeting', description: 'Soft warm bow & paw wave' },
   {
     id: 'simulated_handshake',
     label: 'Simulated Handshake',
@@ -143,11 +189,11 @@ export const MOMO_GESTURE_LIBRARY: MomoGestureMeta[] = [
     safetyNote: 'Simulated safe gesture only — low-torque micro-servo animation.',
   },
   { id: 'thinking_pose', label: 'Thinking Pose', description: 'Paw raised softly near chin with other paw on hip' },
-  { id: 'dance', label: 'Dance', description: 'Playful alternating monkey paw groove' },
+  { id: 'dance', label: 'Dance', description: 'Playful alternating arm & knee groove' },
   { id: 'shy_pose', label: 'Shy Pose', description: 'Paws tucked bashfully with downward gaze' },
-  { id: 'baby_bounce', label: 'Baby Bounce', description: 'Playful baby-monkey hop and paw wiggle' },
+  { id: 'baby_bounce', label: 'Playful Bounce', description: 'Playful hop and rounded paw wiggle' },
   { id: 'tickle_laugh', label: 'Tickle Giggle', description: 'Wiggly giggling paws and head wobble' },
-  { id: 'neutral_pose', label: 'Neutral (Hips)', description: 'Alias of default hands-on-hips idle pose' },
+  { id: 'neutral_pose', label: 'Neutral (Standing)', description: 'Alias of default relaxed standing idle pose' },
 ];
 
 export const MOMO_JOINT_LIMITS = {
@@ -156,9 +202,9 @@ export const MOMO_JOINT_LIMITS = {
   headRoll: [-0.34, 0.34] as const,
   shoulderPitch: [-2.45, 0.85] as const,
   shoulderYaw: [-0.85, 0.85] as const,
-  shoulderRoll: [-0.38, 1.25] as const,
+  shoulderRoll: [-0.38, 1.52] as const,
   elbowFlex: [-1.95, 0.25] as const,
-  elbowRoll: [-1.35, 0.65] as const,
+  elbowRoll: [-1.35, 1.15] as const,
   wristRoll: [-1.65, 1.65] as const,
   wristPitch: [-1.05, 1.05] as const,
   wristTilt: [-0.85, 0.85] as const,
@@ -280,10 +326,31 @@ export function easeInOutCubic(t: number): number {
 }
 
 /**
- * Constructs a physically calibrated hands-on-hips arm pose using Momo's torso waist geometry:
- * - Upper arm abducts smoothly outward so elbows form a cute akimbo silhouette
- * - Forearm bends inward and slightly forward toward the side-front of the waist
- * - Rounded baby-monkey paw tilts cleanly flush against the curved hip with pink palm pad inward
+ * Default standing/sitting relaxed arm pose: arms near body, elbows slightly bent,
+ * rounded mitten hands naturally curved inward.
+ */
+export function buildRelaxedIdleArmPose(
+  side: 'left' | 'right',
+  options?: { breathe?: number }
+): MomoArmJoints {
+  const mirror = side === 'right' ? 1 : -1;
+  const breathe = options?.breathe ?? 0;
+
+  return {
+    shoulderPitch: -0.08 + breathe * 0.25,
+    shoulderYaw: 0.04,
+    shoulderRoll: 0.54 + breathe * 0.14,
+    elbowFlex: -0.34,
+    elbowRoll: -0.02,
+    wristRoll: -mirror * 0.52,
+    wristPitch: -0.14,
+    wristTilt: 0.12,
+    hand: RELAXED_HAND,
+  };
+}
+
+/**
+ * Calibrated hands-on-hips arm pose for the compact chibi pear-shaped torso.
  */
 export function buildHipRestArmPose(
   side: 'left' | 'right',
@@ -294,14 +361,14 @@ export function buildHipRestArmPose(
   const proud = Boolean(options?.proud);
 
   return {
-    shoulderPitch: (proud ? 0.02 : -0.05) + breathe * 0.45,
-    shoulderYaw: proud ? -0.18 : -0.14,
-    shoulderRoll: (proud ? 0.92 : 0.84) + breathe * 0.25,
-    elbowFlex: proud ? -0.68 : -0.74,
-    elbowRoll: proud ? -1.04 : -0.94,
-    wristRoll: -mirror * 1.44,
-    wristPitch: -0.14,
-    wristTilt: 0.28,
+    shoulderPitch: (proud ? 0.08 : 0.02) + breathe * 0.35,
+    shoulderYaw: proud ? -0.14 : -0.12,
+    shoulderRoll: (proud ? 0.94 : 0.9) + breathe * 0.18,
+    elbowFlex: proud ? -0.6 : -0.64,
+    elbowRoll: proud ? -1.18 : -1.14,
+    wristRoll: -mirror * 1.32,
+    wristPitch: -0.12,
+    wristTilt: 0.25,
     hand: HIP_REST_HAND,
   };
 }
@@ -505,12 +572,41 @@ export function getEmotionPoseDefaults(emotion: MomoEmotion): {
     case 'relaxed':
     default:
       return {
-        gesture: 'hands_on_hips',
+        gesture: 'standing_idle',
         headAction: emotion === 'listening' ? 'curious_tilt' : 'idle',
         tailAction: 'neutral_idle',
       };
   }
 }
+
+function clampLeg(leg: MomoLegJoints): MomoLegJoints {
+  return {
+    hipPitch: clamp(leg.hipPitch, MOMO_LEG_LIMITS.hipPitch[0], MOMO_LEG_LIMITS.hipPitch[1]),
+    hipRoll: clamp(leg.hipRoll, MOMO_LEG_LIMITS.hipRoll[0], MOMO_LEG_LIMITS.hipRoll[1]),
+    kneeFlex: clamp(leg.kneeFlex, MOMO_LEG_LIMITS.kneeFlex[0], MOMO_LEG_LIMITS.kneeFlex[1]),
+    anklePitch: clamp(leg.anklePitch, MOMO_LEG_LIMITS.anklePitch[0], MOMO_LEG_LIMITS.anklePitch[1]),
+    ankleRoll: clamp(leg.ankleRoll ?? 0, MOMO_LEG_LIMITS.ankleRoll[0], MOMO_LEG_LIMITS.ankleRoll[1]),
+    footYaw: clamp(leg.footYaw ?? 0, MOMO_LEG_LIMITS.footYaw[0], MOMO_LEG_LIMITS.footYaw[1]),
+  };
+}
+
+const STANDING_LEG_POSE: MomoLegJoints = {
+  hipPitch: 0.0,
+  hipRoll: 0.02,
+  kneeFlex: 0.0,
+  anklePitch: 0.0,
+  ankleRoll: -0.02,
+  footYaw: 0,
+};
+
+const SITTING_LEG_POSE: MomoLegJoints = {
+  hipPitch: -1.28,
+  hipRoll: 0.18,
+  kneeFlex: 0.12,
+  anklePitch: 0.2,
+  ankleRoll: 0,
+  footYaw: 0.08,
+};
 
 function clampArm(arm: MomoArmJoints): MomoArmJoints {
   const ring = arm.hand.ringCurl ?? arm.hand.middleCurl;
@@ -625,7 +721,7 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
       headPitch: 0,
       headRoll: 0,
       leftArm: clampArm({
-        shoulderPitch: -0.08,
+        shoulderPitch: -0.06,
         shoulderYaw: 0,
         shoulderRoll: 0.16,
         elbowFlex: -0.22,
@@ -636,7 +732,7 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
         hand: RELAXED_HAND,
       }),
       rightArm: clampArm({
-        shoulderPitch: -0.08,
+        shoulderPitch: -0.06,
         shoulderYaw: 0,
         shoulderRoll: 0.16,
         elbowFlex: -0.22,
@@ -646,6 +742,9 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
         wristTilt: 0,
         hand: RELAXED_HAND,
       }),
+      leftLeg: clampLeg(STANDING_LEG_POSE),
+      rightLeg: clampLeg(STANDING_LEG_POSE),
+      postureMode: 'standing',
       tailSegments: evaluateMomoTail({
         action: 'neutral_idle',
         time: 0,
@@ -657,6 +756,10 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
       bodyLeanX: 0,
       bodyPitchX: 0,
       chestLift: 0,
+      breathScale: 1,
+      hairBounceY: 0,
+      hairTiltZ: 0,
+      hairPitchX: 0,
       earWiggle: 0,
       blinkFactor: 0,
       mouthOpen: 0,
@@ -664,7 +767,7 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
       pupilOffsetY: 0,
       blushBoost: 0,
       activeEmotion: emotion,
-      activeGesture: 'hands_on_hips',
+      activeGesture: 'standing_idle',
       isSpeaking: false,
       sleepMode: false,
       chargingMode,
@@ -672,7 +775,7 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
     };
   }
 
-  // Priority 2: Travel Mode — fold both paws snugly inward & disable motor oscillations
+  // Priority 2: Travel Mode — seated folded paws & motors locked safely
   if (travelMode) {
     const travelMouth =
       typeof liveAudioLevel === 'number' && liveAudioLevel > 0.02
@@ -706,6 +809,9 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
         wristTilt: 0.12,
         hand: FOLDED_HAND,
       }),
+      leftLeg: clampLeg(SITTING_LEG_POSE),
+      rightLeg: clampLeg(SITTING_LEG_POSE),
+      postureMode: 'sitting',
       tailSegments: evaluateMomoTail({
         action: 'sleep_curl',
         time: 0, // motors locked safely for travel
@@ -714,10 +820,14 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
         intensity: 0.85,
         sleepMode: true,
       }),
-      bodyBobY: 0,
+      bodyBobY: -0.056,
       bodyLeanX: 0,
       bodyPitchX: 0,
       chestLift: 0,
+      breathScale: 1,
+      hairBounceY: 0,
+      hairTiltZ: 0,
+      hairPitchX: 0,
       earWiggle: 0,
       blinkFactor: 0,
       mouthOpen: travelMouth,
@@ -805,36 +915,254 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
       break;
   }
 
-  // Bilateral Arm & 5-Digit Baby-Monkey Paw kinematics:
-  // Default baseline is HANDS ON HIPS (both rounded paws resting on waist, elbows akimbo)
-  const breathe = Math.sin(t * 1.8) * 0.035;
-  let leftArm: MomoArmJoints = buildHipRestArmPose('left', { breathe });
-  let rightArm: MomoArmJoints = buildHipRestArmPose('right', { breathe: -breathe });
-  let bodyBobY = Math.sin(t * 1.8) * 0.0045;
+  // Bilateral Arm, Paw, & Leg kinematics:
+  // Default baseline is STANDING IDLE (arms relaxed near body, elbows slightly bent, hands curved inward)
+  const breathWave = Math.sin(t * 2.1);
+  const breathe = Math.sin(t * 1.8) * 0.03;
+  const breathScale = sleepMode ? 1 + breathWave * 0.011 : 1 + breathWave * 0.017;
+  let leftArm: MomoArmJoints = buildRelaxedIdleArmPose('left', { breathe });
+  let rightArm: MomoArmJoints = buildRelaxedIdleArmPose('right', { breathe: -breathe });
+  let leftLeg: MomoLegJoints = { ...STANDING_LEG_POSE };
+  let rightLeg: MomoLegJoints = { ...STANDING_LEG_POSE };
+  let postureMode: 'standing' | 'sitting' = 'standing';
+  let bodyBobY = Math.max(0, Math.sin(t * 1.8)) * 0.0035;
   let bodyLeanX = 0;
   let bodyPitchX = 0;
-  let chestLift = 0;
+  let chestLift = (breathWave * 0.5 + 0.5) * (sleepMode ? 0.0025 : 0.0045);
 
   switch (effectiveGesture) {
-    // 1. Neutral / Idle — Both paws resting on hips
+    // 1. Default Standing Idle — Cute grounded standing pose with gentle upper idle life
+    case 'standing_idle':
+    case 'neutral_pose': {
+      const idleBounce = Math.sin(t * 2.4);
+      leftLeg = { ...STANDING_LEG_POSE };
+      rightLeg = { ...STANDING_LEG_POSE };
+      // Keep feet flat on the floor during standing; gentle breathing/bouncing stays in upper posture
+      bodyBobY = 0;
+      headPitch = -0.015 + Math.sin(t * 2.4) * 0.022;
+      earWiggle = idleBounce * 0.028 * intensity;
+      break;
+    }
+
+    // 1b. Sitting Idle — Cute seated companion posture for wide chubby bulb thighs
+    case 'sitting_idle':
+      postureMode = 'sitting';
+      leftLeg = { ...SITTING_LEG_POSE };
+      rightLeg = { ...SITTING_LEG_POSE };
+      bodyBobY = -0.056 + Math.sin(t * 1.5) * 0.0025;
+      break;
+
+    // 1b-walk. Walking Simulation — Smooth alternating stride with opposite-phase arm swing
+    case 'walking': {
+      const stride = Math.sin(t * 5.4);
+      const strideLiftL = Math.max(0, stride);
+      const strideLiftR = Math.max(0, -stride);
+      leftArm = {
+        shoulderPitch: -0.08 - stride * 0.42 * intensity,
+        shoulderYaw: 0.04,
+        shoulderRoll: 0.46,
+        elbowFlex: -0.45 - Math.max(0, -stride) * 0.18,
+        elbowRoll: -0.06,
+        wristRoll: -0.72,
+        wristPitch: -0.14,
+        wristTilt: 0.12,
+        hand: RELAXED_HAND,
+      };
+      rightArm = {
+        shoulderPitch: -0.08 + stride * 0.42 * intensity,
+        shoulderYaw: 0.04,
+        shoulderRoll: 0.46,
+        elbowFlex: -0.45 - Math.max(0, stride) * 0.18,
+        elbowRoll: -0.06,
+        wristRoll: 0.72,
+        wristPitch: -0.14,
+        wristTilt: 0.12,
+        hand: RELAXED_HAND,
+      };
+      leftLeg = {
+        hipPitch: -stride * 0.34 * intensity,
+        hipRoll: 0.04 + strideLiftL * 0.04,
+        kneeFlex: 0.04 + strideLiftL * 0.34 * intensity,
+        anklePitch: stride * 0.18 - strideLiftL * 0.12,
+        ankleRoll: stride * 0.04,
+        footYaw: strideLiftL * 0.06,
+      };
+      rightLeg = {
+        hipPitch: stride * 0.34 * intensity,
+        hipRoll: 0.04 + strideLiftR * 0.04,
+        kneeFlex: 0.04 + strideLiftR * 0.34 * intensity,
+        anklePitch: -stride * 0.18 - strideLiftR * 0.12,
+        ankleRoll: -stride * 0.04,
+        footYaw: strideLiftR * 0.06,
+      };
+      bodyBobY = Math.abs(Math.sin(t * 5.4)) * 0.016 * intensity;
+      bodyLeanX = stride * 0.042 * intensity;
+      headRoll = -stride * 0.06 * intensity;
+      headPitch = -0.02 + Math.abs(stride) * 0.035;
+      break;
+    }
+
+    // 1c. Happy Bounce — Joyful knee bend + hop
+    case 'happy_bounce': {
+      const hop = Math.max(0, Math.sin(t * 6.8));
+      const cheer = Math.sin(t * 6.8) * 0.2 * intensity;
+      leftArm = {
+        shoulderPitch: -1.45 - hop * 0.35 * intensity,
+        shoulderYaw: 0,
+        shoulderRoll: 0.36,
+        elbowFlex: -0.68 + cheer * 0.25,
+        elbowRoll: 0,
+        wristRoll: 0.22,
+        wristPitch: -0.14,
+        wristTilt: 0,
+        hand: OPEN_HAND,
+      };
+      rightArm = {
+        shoulderPitch: -1.45 - hop * 0.35 * intensity,
+        shoulderYaw: 0,
+        shoulderRoll: 0.36,
+        elbowFlex: -0.68 - cheer * 0.25,
+        elbowRoll: 0,
+        wristRoll: -0.22,
+        wristPitch: -0.14,
+        wristTilt: 0,
+        hand: OPEN_HAND,
+      };
+      leftLeg = {
+        hipPitch: -0.06 - (1 - hop) * 0.1,
+        hipRoll: 0.05,
+        kneeFlex: 0.1 + (1 - hop) * 0.2,
+        anklePitch: -0.04 - (1 - hop) * 0.1,
+        ankleRoll: 0,
+        footYaw: 0,
+      };
+      rightLeg = { ...leftLeg };
+      bodyBobY = hop * 0.042 * intensity;
+      headRoll = Math.sin(t * 3.4) * 0.12 * intensity;
+      break;
+    }
+
+    // 1d. Happy Foot Wiggle — Playful oval-foot taps & cute side-to-side wiggles
+    case 'happy_foot_wiggle': {
+      const alt = Math.sin(t * 4.5);
+      const wiggle = Math.sin(t * 10.5) * intensity;
+      const leftLift = Math.max(0, alt);
+      const rightLift = Math.max(0, -alt);
+      leftArm = {
+        shoulderPitch: -0.52 - leftLift * 0.25 * intensity,
+        shoulderYaw: 0.04,
+        shoulderRoll: 0.62 + leftLift * 0.15,
+        elbowFlex: -0.52,
+        elbowRoll: -0.18,
+        wristRoll: -0.35 + wiggle * 0.16,
+        wristPitch: -0.1,
+        wristTilt: 0.1,
+        hand: OPEN_HAND,
+      };
+      rightArm = {
+        shoulderPitch: -0.52 - rightLift * 0.25 * intensity,
+        shoulderYaw: 0.04,
+        shoulderRoll: 0.62 + rightLift * 0.15,
+        elbowFlex: -0.52,
+        elbowRoll: -0.18,
+        wristRoll: 0.35 - wiggle * 0.16,
+        wristPitch: -0.1,
+        wristTilt: 0.1,
+        hand: OPEN_HAND,
+      };
+      leftLeg = {
+        hipPitch: -0.04 - leftLift * 0.14 * intensity,
+        hipRoll: 0.05 + leftLift * 0.06,
+        kneeFlex: 0.06 + leftLift * 0.16 * intensity,
+        anklePitch: -0.02 - leftLift * 0.22 + wiggle * 0.08 * leftLift,
+        ankleRoll: wiggle * 0.18 * (0.35 + 0.65 * leftLift),
+        footYaw: wiggle * 0.26 * (0.4 + 0.6 * leftLift),
+      };
+      rightLeg = {
+        hipPitch: -0.04 - rightLift * 0.14 * intensity,
+        hipRoll: 0.05 + rightLift * 0.06,
+        kneeFlex: 0.06 + rightLift * 0.16 * intensity,
+        anklePitch: -0.02 - rightLift * 0.22 - wiggle * 0.08 * rightLift,
+        ankleRoll: -wiggle * 0.18 * (0.35 + 0.65 * rightLift),
+        footYaw: -wiggle * 0.26 * (0.4 + 0.6 * rightLift),
+      };
+      bodyBobY = Math.abs(alt) * 0.012 * intensity;
+      bodyLeanX = alt * 0.045 * intensity;
+      headRoll = alt * 0.13 * intensity;
+      earWiggle = Math.sin(t * 7.5) * 0.08 * intensity;
+      break;
+    }
+
+    // 1e. Excited Jump — Tiny anticipation crouch, safe baby-robot hop, and cushioned landing
+    case 'excited_jump': {
+      const phase = (t * 2.1) % 1;
+      let crouch = 0;
+      let air = 0;
+      if (phase < 0.26) {
+        crouch = Math.sin((phase / 0.26) * Math.PI);
+      } else if (phase < 0.68) {
+        air = Math.sin(((phase - 0.26) / 0.42) * Math.PI);
+      } else {
+        crouch = Math.sin(((phase - 0.68) / 0.32) * Math.PI) * 0.65;
+      }
+      leftArm = {
+        shoulderPitch: -0.45 - air * 1.48 * intensity + crouch * 0.35,
+        shoulderYaw: 0,
+        shoulderRoll: 0.45 + air * 0.22,
+        elbowFlex: -0.58 + air * 0.18,
+        elbowRoll: 0,
+        wristRoll: 0.24,
+        wristPitch: -0.14,
+        wristTilt: 0,
+        hand: OPEN_HAND,
+      };
+      rightArm = {
+        shoulderPitch: -0.45 - air * 1.48 * intensity + crouch * 0.35,
+        shoulderYaw: 0,
+        shoulderRoll: 0.45 + air * 0.22,
+        elbowFlex: -0.58 + air * 0.18,
+        elbowRoll: 0,
+        wristRoll: -0.24,
+        wristPitch: -0.14,
+        wristTilt: 0,
+        hand: OPEN_HAND,
+      };
+      leftLeg = {
+        hipPitch: -0.02 - crouch * 0.22 - air * 0.14,
+        hipRoll: 0.04 + air * 0.06,
+        kneeFlex: 0.04 + crouch * 0.42 + air * 0.24,
+        anklePitch: -0.02 - crouch * 0.2 + air * 0.28,
+        ankleRoll: 0,
+        footYaw: air * 0.08,
+      };
+      rightLeg = { ...leftLeg };
+      bodyBobY = (air * 0.056 - crouch * 0.016) * intensity;
+      headPitch = -0.06 - air * 0.09;
+      headRoll = Math.sin(t * 4.2) * 0.08 * intensity;
+      earWiggle = air * 0.11 * intensity;
+      break;
+    }
+
+    // Hands on Hips (Playful confident pose)
     case 'hands_on_hips':
-    case 'neutral_pose':
+      leftArm = buildHipRestArmPose('left', { breathe });
+      rightArm = buildHipRestArmPose('right', { breathe: -breathe });
       if (effectiveEmotion === 'excited' || effectiveEmotion === 'happy') {
-        bodyBobY = Math.sin(t * 2.4) * 0.006 * intensity;
+        bodyBobY = Math.max(0, Math.sin(t * 2.4)) * 0.005 * intensity;
       }
       break;
 
-    // 2. Happy — One paw lifted in cute wave, other paw stays on hip
+    // 2. Happy — One paw lifted in cute upright wave beside cheek, other paw stays on hip
     case 'wave_one_hand_other_on_hip':
     case 'wave':
       rightArm = {
-        shoulderPitch: -1.78 * Math.min(1.12, intensity),
-        shoulderYaw: 0,
-        shoulderRoll: 0.44 + Math.sin(t * 7.0) * 0.22 * intensity,
-        elbowFlex: -0.78 + Math.sin(t * 7.0) * 0.24 * intensity,
-        elbowRoll: 0,
-        wristRoll: -0.18 + Math.sin(t * 7.0) * 0.35 * intensity,
-        wristPitch: -0.18,
+        shoulderPitch: -0.1 * Math.min(1.12, intensity),
+        shoulderYaw: -0.38,
+        shoulderRoll: 1.32 + Math.sin(t * 7.0) * 0.1 * intensity,
+        elbowFlex: -0.14 + Math.sin(t * 7.0) * 0.06 * intensity,
+        elbowRoll: 1.08 + Math.sin(t * 7.0) * 0.08 * intensity,
+        wristRoll: 0.34 + Math.sin(t * 7.0) * 0.2 * intensity,
+        wristPitch: 0.24,
         wristTilt: 0,
         hand: OPEN_HAND,
       };
@@ -1117,8 +1445,11 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
       bodyBobY = Math.sin(t * 1.4) * 0.002;
       break;
 
-    // 15. Sleepy — Both paws relaxed inward, head lowered
+    // 15. Sleepy — Seated cozy sleep posture with folded paws & lowered head
     case 'hands_fold':
+      postureMode = 'sitting';
+      leftLeg = { ...SITTING_LEG_POSE };
+      rightLeg = { ...SITTING_LEG_POSE };
       leftArm = {
         shoulderPitch: -0.56,
         shoulderYaw: 0.16,
@@ -1141,7 +1472,7 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
         wristTilt: 0.1,
         hand: FOLDED_HAND,
       };
-      bodyBobY = Math.sin(t * 1.1) * 0.002;
+      bodyBobY = -0.056 + Math.sin(t * 1.1) * 0.002;
       break;
 
     // --- Preserved Classic Cute Paw Interactions (One-handed poses keep left paw on hip!) ---
@@ -1337,7 +1668,24 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
         wristTilt: 0,
         hand: OPEN_HAND,
       };
-      bodyBobY = Math.abs(Math.sin(t * 6.0)) * 0.024 * intensity;
+      leftLeg = {
+        hipPitch: -0.04 + Math.max(0, groove) * 0.16 * intensity,
+        hipRoll: 0.05 + Math.max(0, groove) * 0.05,
+        kneeFlex: 0.08 + Math.max(0, -groove) * 0.3 * intensity,
+        anklePitch: -0.04 - Math.max(0, -groove) * 0.16 * intensity,
+        ankleRoll: groove * 0.08 * intensity,
+        footYaw: groove * 0.14 * intensity,
+      };
+      rightLeg = {
+        hipPitch: -0.04 + Math.max(0, -groove) * 0.16 * intensity,
+        hipRoll: 0.05 + Math.max(0, -groove) * 0.05,
+        kneeFlex: 0.08 + Math.max(0, groove) * 0.3 * intensity,
+        anklePitch: -0.04 - Math.max(0, groove) * 0.16 * intensity,
+        ankleRoll: -groove * 0.08 * intensity,
+        footYaw: -groove * 0.14 * intensity,
+      };
+      bodyBobY = Math.abs(Math.sin(t * 6.0)) * 0.02 * intensity;
+      bodyLeanX = groove * 0.045 * intensity;
       break;
     }
 
@@ -1547,6 +1895,76 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
     mouthOpen = 0.42 + Math.abs(Math.sin(time * 8.5)) * 0.45;
   }
 
+  // Emotion-coordinated cute body motion (laughter shake, curious tilt, speaking sway, celebratory bounce)
+  if (!sleepMode) {
+    if (effectiveEmotion === 'laughing' || effectiveEmotion === 'mischievous') {
+      if (effectiveGesture === 'standing_idle' || effectiveGesture === 'neutral_pose') {
+        bodyLeanX += Math.sin(t * 9.5) * 0.034 * intensity;
+        bodyPitchX += Math.sin(t * 11.5) * 0.02 * intensity;
+        chestLift += Math.abs(Math.sin(t * 11.5)) * 0.006 * intensity;
+      }
+    } else if (effectiveEmotion === 'curious' || effectiveEmotion === 'confused') {
+      bodyLeanX += 0.038 * intensity;
+      bodyPitchX += -0.022 * intensity;
+    } else if (effectiveEmotion === 'excited' || effectiveEmotion === 'celebrating') {
+      chestLift += Math.abs(Math.sin(t * 6.8)) * 0.0065 * intensity;
+    } else if (effectiveEmotion === 'happy' || effectiveEmotion === 'playful') {
+      if (effectiveGesture === 'standing_idle' || effectiveGesture === 'neutral_pose') {
+        chestLift += Math.abs(Math.sin(t * 4.2)) * 0.0035 * intensity;
+        bodyLeanX += Math.sin(t * 2.8) * 0.015 * intensity;
+      }
+    }
+
+    if (isSpeaking || effectiveEmotion === 'talking') {
+      bodyLeanX += Math.sin(t * 3.1) * 0.022;
+      bodyPitchX += Math.sin(t * 4.4) * 0.018;
+      chestLift += Math.abs(Math.sin(t * 5.2)) * 0.004;
+    }
+  }
+
+  // Subtle toy-robotic secondary hair motion (bounces when excited/celebrating, flutters on laugh, tilts when curious, neutral at rest)
+  let hairBounceY = 0;
+  let hairTiltZ = 0;
+  let hairPitchX = 0;
+  if (!sleepMode) {
+    if (
+      effectiveEmotion === 'excited' ||
+      effectiveEmotion === 'celebrating' ||
+      effectiveGesture === 'happy_bounce' ||
+      effectiveGesture === 'excited_jump' ||
+      effectiveGesture === 'celebration' ||
+      effectiveGesture === 'baby_bounce'
+    ) {
+      hairBounceY = Math.abs(Math.sin(t * 6.8)) * 0.016 * intensity;
+      hairPitchX = -Math.sin(t * 6.8) * 0.085 * intensity;
+      hairTiltZ = Math.sin(t * 3.4) * 0.04 * intensity;
+    } else if (
+      effectiveEmotion === 'laughing' ||
+      effectiveEmotion === 'mischievous' ||
+      effectiveGesture === 'tickle_laugh' ||
+      effectiveGesture === 'laugh_cover_mouth_other_on_hip'
+    ) {
+      hairBounceY = Math.abs(Math.sin(t * 11.5)) * 0.012 * intensity;
+      hairTiltZ = Math.sin(t * 11.5) * 0.095 * intensity;
+      hairPitchX = Math.cos(t * 11.5) * 0.055 * intensity;
+    } else if (
+      effectiveEmotion === 'curious' ||
+      effectiveEmotion === 'confused' ||
+      effectiveGesture === 'confused_palm_up_other_on_hip'
+    ) {
+      hairTiltZ = (0.09 + Math.sin(t * 2.2) * 0.02) * intensity;
+      hairPitchX = -0.028 * intensity;
+    } else if (
+      isSpeaking ||
+      effectiveEmotion === 'talking' ||
+      effectiveGesture === 'dance' ||
+      effectiveGesture === 'happy_foot_wiggle'
+    ) {
+      hairBounceY = Math.abs(Math.sin(t * 5.2)) * 0.0065;
+      hairTiltZ = Math.sin(t * 3.1) * 0.032;
+    }
+  }
+
   const tailSegments = evaluateMomoTail({
     action: effectiveTail,
     time,
@@ -1563,11 +1981,18 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
     headRoll: clamp(headRoll, MOMO_JOINT_LIMITS.headRoll[0], MOMO_JOINT_LIMITS.headRoll[1]),
     leftArm: clampArm(leftArm),
     rightArm: clampArm(rightArm),
+    leftLeg: clampLeg(leftLeg),
+    rightLeg: clampLeg(rightLeg),
+    postureMode,
     tailSegments,
     bodyBobY,
     bodyLeanX,
     bodyPitchX,
     chestLift,
+    breathScale,
+    hairBounceY,
+    hairTiltZ,
+    hairPitchX,
     earWiggle,
     blinkFactor: clamp(blinkFactor, 0, 1),
     mouthOpen: clamp(mouthOpen, 0, 1),
@@ -1581,6 +2006,21 @@ export function evaluateMomoAnimationState(params: EvaluateMomoStateParams): Mom
     chargingMode,
     batteryPercent,
   };
+}
+
+function lerpLeg(c: MomoLegJoints, t: MomoLegJoints, a: number): MomoLegJoints {
+  const cRoll = c.ankleRoll ?? 0;
+  const tRoll = t.ankleRoll ?? 0;
+  const cYaw = c.footYaw ?? 0;
+  const tYaw = t.footYaw ?? 0;
+  return clampLeg({
+    hipPitch: c.hipPitch + (t.hipPitch - c.hipPitch) * a,
+    hipRoll: c.hipRoll + (t.hipRoll - c.hipRoll) * a,
+    kneeFlex: c.kneeFlex + (t.kneeFlex - c.kneeFlex) * a,
+    anklePitch: c.anklePitch + (t.anklePitch - c.anklePitch) * a,
+    ankleRoll: cRoll + (tRoll - cRoll) * a,
+    footYaw: cYaw + (tYaw - cYaw) * a,
+  });
 }
 
 function lerpHand(c: MomoHandJoints, t: MomoHandJoints, a: number): MomoHandJoints {
@@ -1624,8 +2064,8 @@ function lerpArm(c: MomoArmJoints, t: MomoArmJoints, a: number): MomoArmJoints {
 }
 
 /**
- * Timed smooth pose blender (300-700 ms) using cubic ease-in-out so hands, shoulders,
- * elbows, wrists, and tail glide smoothly between poses without ever teleporting.
+ * Timed smooth pose blender (300-700 ms) using cubic ease-in-out so head, arms,
+ * hands, and legs glide smoothly between poses without ever teleporting.
  */
 export function blendMomoAnimationState(
   from: MomoAnimationState,
@@ -1640,6 +2080,9 @@ export function blendMomoAnimationState(
     headRoll: mix(from.headRoll, to.headRoll),
     leftArm: lerpArm(from.leftArm, to.leftArm, alpha),
     rightArm: lerpArm(from.rightArm, to.rightArm, alpha),
+    leftLeg: lerpLeg(from.leftLeg ?? STANDING_LEG_POSE, to.leftLeg ?? STANDING_LEG_POSE, alpha),
+    rightLeg: lerpLeg(from.rightLeg ?? STANDING_LEG_POSE, to.rightLeg ?? STANDING_LEG_POSE, alpha),
+    postureMode: to.postureMode,
     tailSegments: to.tailSegments.map((seg, idx) => {
       const prev = from.tailSegments[idx] ?? seg;
       return {
@@ -1652,6 +2095,10 @@ export function blendMomoAnimationState(
     bodyLeanX: mix(from.bodyLeanX, to.bodyLeanX),
     bodyPitchX: mix(from.bodyPitchX ?? 0, to.bodyPitchX ?? 0),
     chestLift: mix(from.chestLift ?? 0, to.chestLift ?? 0),
+    breathScale: mix(from.breathScale ?? 1, to.breathScale ?? 1),
+    hairBounceY: mix(from.hairBounceY ?? 0, to.hairBounceY ?? 0),
+    hairTiltZ: mix(from.hairTiltZ ?? 0, to.hairTiltZ ?? 0),
+    hairPitchX: mix(from.hairPitchX ?? 0, to.hairPitchX ?? 0),
     earWiggle: mix(from.earWiggle, to.earWiggle),
     blinkFactor: to.blinkFactor,
     mouthOpen: mix(from.mouthOpen, to.mouthOpen),
@@ -1681,11 +2128,18 @@ export function dampMomoAnimationState(
     headRoll: lerp(current.headRoll, target.headRoll),
     leftArm: lerpArm(current.leftArm, target.leftArm, alpha),
     rightArm: lerpArm(current.rightArm, target.rightArm, alpha),
+    leftLeg: lerpLeg(current.leftLeg ?? STANDING_LEG_POSE, target.leftLeg ?? STANDING_LEG_POSE, alpha),
+    rightLeg: lerpLeg(current.rightLeg ?? STANDING_LEG_POSE, target.rightLeg ?? STANDING_LEG_POSE, alpha),
+    postureMode: target.postureMode,
     tailSegments: dampTailSegments(current.tailSegments, target.tailSegments, dt, speed),
     bodyBobY: lerp(current.bodyBobY, target.bodyBobY),
     bodyLeanX: lerp(current.bodyLeanX, target.bodyLeanX),
     bodyPitchX: lerp(current.bodyPitchX ?? 0, target.bodyPitchX ?? 0),
     chestLift: lerp(current.chestLift ?? 0, target.chestLift ?? 0),
+    breathScale: lerp(current.breathScale ?? 1, target.breathScale ?? 1),
+    hairBounceY: lerp(current.hairBounceY ?? 0, target.hairBounceY ?? 0),
+    hairTiltZ: lerp(current.hairTiltZ ?? 0, target.hairTiltZ ?? 0),
+    hairPitchX: lerp(current.hairPitchX ?? 0, target.hairPitchX ?? 0),
     earWiggle: lerp(current.earWiggle, target.earWiggle),
     blinkFactor: target.blinkFactor,
     mouthOpen: lerp(current.mouthOpen, target.mouthOpen),

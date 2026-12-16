@@ -29,7 +29,6 @@ import {
 import { MOMO_EMOTION_LIBRARY } from '../engines/MomoExpressionEngine';
 import { MOMO_GESTURE_LIBRARY } from '../engines/MomoGestureEngine';
 import { MOMO_SOUNDS } from '../engines/MomoSoundEngine';
-import { MOMO_TAIL_ACTIONS } from '../engines/MomoTailAnimationEngine';
 import {
   MOMO_CUTE_INTERACTIONS,
   MOMO_PERSONALITIES,
@@ -166,7 +165,7 @@ const CAMERA_VIEWS: { id: MomoCameraPreset; label: string }[] = [
   { id: 'front', label: 'Front' },
   { id: 'face', label: 'Face' },
   { id: 'hands', label: 'Hands' },
-  { id: 'tail', label: 'Tail' },
+  { id: 'legs', label: 'Legs' },
   { id: 'side', label: 'Side' },
   { id: 'rear', label: 'Rear' },
   { id: 'top', label: 'Top' },
@@ -278,46 +277,38 @@ export const RobotControlDashboard: React.FC<RobotControlDashboardProps> = ({
               xmlns="http://www.w3.org/2000/svg"
               className="h-8 w-8"
             >
-              {/* Tiny curved baby-monkey hair tuft */}
+              {/* Small curved decorative top hair tuft */}
               <path
-                d="M18 8.2C18 5.2 20.1 3.4 22.3 3.9"
+                d="M17.5 8.5C17.5 5.8 19.6 4.2 21.4 4.7"
                 stroke="#d99b66"
-                strokeWidth="2.1"
+                strokeWidth="2.0"
                 strokeLinecap="round"
               />
-              {/* Round monkey ears (pearl shell + warm copper inner dish) */}
-              <circle cx="6.8" cy="19" r="5.3" fill="#f1f5f9" />
-              <circle cx="6.8" cy="19" r="3.0" fill="#d99b66" />
-              <circle cx="29.2" cy="19" r="5.3" fill="#f1f5f9" />
-              <circle cx="29.2" cy="19" r="3.0" fill="#d99b66" />
-              {/* Sculpted pearl-white baby-monkey head shell */}
-              <ellipse cx="18" cy="19.2" rx="11.2" ry="10.2" fill="#f8fafc" />
-              {/* Recessed dark OLED visor with brushed warm-copper bezel */}
+              {/* Compact circular robotic side acoustic modules */}
+              <circle cx="5.2" cy="18.5" r="3.2" fill="#f1f5f9" />
+              <circle cx="5.2" cy="18.5" r="1.7" fill="#d99b66" />
+              <circle cx="30.8" cy="18.5" r="3.2" fill="#f1f5f9" />
+              <circle cx="30.8" cy="18.5" r="1.7" fill="#d99b66" />
+              {/* Rounded-rectangular pearl-white companion head shell */}
+              <rect x="6.6" y="8.6" width="22.8" height="18.8" rx="6.8" fill="#f8fafc" />
+              {/* Glossy dark rounded-rect OLED screen with thin copper bezel */}
               <rect
-                x="9.8"
-                y="13.2"
-                width="16.4"
-                height="12"
-                rx="6"
+                x="9.2"
+                y="11.2"
+                width="17.6"
+                height="13.4"
+                rx="4.2"
                 fill="#0b111e"
                 stroke="#d99b66"
-                strokeWidth="1.5"
+                strokeWidth="1.4"
               />
-              {/* Expressive minimalist cyan OLED eyes & happy smile */}
+              {/* Large sparkling OLED eyes & happy smile */}
+              <circle cx="14.2" cy="17.1" r="2.0" fill="#38bdf8" />
+              <circle cx="21.8" cy="17.1" r="2.0" fill="#38bdf8" />
+              <circle cx="13.6" cy="16.4" r="0.65" fill="#ffffff" />
+              <circle cx="21.2" cy="16.4" r="0.65" fill="#ffffff" />
               <path
-                d="M13.6 18.7C14.1 17.5 15.6 17.5 16.1 18.7"
-                stroke="#38bdf8"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-              <path
-                d="M19.9 18.7C20.4 17.5 21.9 17.5 22.4 18.7"
-                stroke="#38bdf8"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-              <path
-                d="M16.1 21.3C17.1 22.4 18.9 22.4 19.9 21.3"
+                d="M15.8 20.6C16.9 21.8 19.1 21.8 20.2 20.6"
                 stroke="#7dd3fc"
                 strokeWidth="1.4"
                 strokeLinecap="round"
@@ -329,7 +320,7 @@ export const RobotControlDashboard: React.FC<RobotControlDashboardProps> = ({
               PocketBuddy AI — <span className="text-amber-300">MOMO</span>
             </h1>
             <p className="text-[9.5px] text-slate-400">
-              Monkey Robot &amp; Real AI Companion
+              Mini AI Companion &amp; Robotics Studio
             </p>
           </div>
         </div>
@@ -566,7 +557,7 @@ export const RobotControlDashboard: React.FC<RobotControlDashboardProps> = ({
                 <span>·</span>
                 <span>pose:{activePlan.hand_pose ?? activePlan.gesture}</span>
                 <span>·</span>
-                <span>tail:{activePlan.tail_action}</span>
+                <span>mood:{activePlan.emotion}</span>
               </div>
             </div>
           )}
@@ -664,20 +655,20 @@ export const RobotControlDashboard: React.FC<RobotControlDashboardProps> = ({
           {/* TAB 2: PROTOTYPE (18 CUTE INTERACTIONS, 25 EXPRESSIONS, GESTURES, TAIL, AUDIO) */}
           {activeTab === 'prototype' && (
             <div className="cad-scroll flex-1 space-y-4 overflow-y-auto p-4">
-              {/* 18 Cute Baby-Monkey Interactions */}
+              {/* 18 Cute Companion Interactions */}
               <section className="rounded-xl border border-amber-300/20 bg-gradient-to-br from-[#191d2d] to-[#121826] p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <Heart className="h-3.5 w-3.5 text-rose-300" />
                     <h2 className="font-display text-xs font-semibold uppercase tracking-wider text-amber-200">
-                      18 Cute Monkey Interactions
+                      18 Cute Companion Interactions
                     </h2>
                   </div>
                   <span className="font-mono-tech text-[10px] text-slate-400">Live 3D</span>
                 </div>
                 <p className="mt-1 text-[11px] text-slate-400">
-                  Trigger instant tactile &amp; expressive 3D behaviors, or tap Momo’s head, cheeks,
-                  and tummy directly on the 3D model.
+                  Trigger instant expressive 3D behaviors, or tap Momo’s head, cheeks, and chest
+                  sensor directly on the 3D model.
                 </p>
                 <div className="mt-2.5 grid grid-cols-3 gap-1.5">
                   {MOMO_CUTE_INTERACTIONS.map((item) => {
@@ -779,27 +770,45 @@ export const RobotControlDashboard: React.FC<RobotControlDashboardProps> = ({
                 </div>
               </section>
 
-              {/* Articulated Mechanical Tail */}
+              {/* Posture & Leg Poses */}
               <section className="rounded-xl border border-white/10 bg-[#141b2a] p-3.5">
                 <div className="flex items-center justify-between">
                   <h2 className="font-display text-xs font-semibold uppercase tracking-wider text-slate-200">
-                    Articulated Monkey Tail
+                    Posture &amp; Leg Poses
                   </h2>
-                  <span className="font-mono-tech text-[10px] text-cyan-300">{tailAction}</span>
+                  <span className="font-mono-tech text-[10px] text-cyan-300">
+                    {gesture === 'sitting_idle' || gesture === 'hands_fold' ? 'sitting' : 'standing'}
+                  </span>
                 </div>
-                <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-                  {MOMO_TAIL_ACTIONS.map((t) => (
+                <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'standing_idle', label: 'Standing Idle' },
+                      { id: 'walking', label: 'Walking Sim' },
+                      { id: 'sitting_idle', label: 'Sitting Idle' },
+                      { id: 'happy_foot_wiggle', label: 'Happy Foot Wiggle' },
+                      { id: 'excited_jump', label: 'Excited Jump' },
+                      { id: 'dance', label: 'Dance Groove' },
+                      { id: 'happy_bounce', label: 'Happy Bounce' },
+                      { id: 'hands_fold', label: 'Cozy Sleep' },
+                      { id: 'hands_on_hips', label: 'Hands on Hips' },
+                    ] as const
+                  ).map((p) => (
                     <button
-                      key={t.id}
+                      key={p.id}
                       type="button"
-                      onClick={() => onSelectTailAction(t.id)}
+                      onClick={() => {
+                        onSelectGesture(p.id);
+                        void tailAction;
+                        void onSelectTailAction;
+                      }}
                       className={`rounded-lg border px-2 py-1.5 text-[10.5px] font-medium transition-colors ${
-                        tailAction === t.id
+                        gesture === p.id
                           ? 'border-cyan-400 bg-cyan-500/20 text-white'
                           : 'border-white/10 bg-[#0f1522] text-slate-300 hover:border-white/25'
                       }`}
                     >
-                      {t.label}
+                      {p.label}
                     </button>
                   ))}
                 </div>
@@ -1094,27 +1103,6 @@ export const RobotControlDashboard: React.FC<RobotControlDashboardProps> = ({
                       max: 1.65,
                       val: preferences.animationSpeed,
                     },
-                    {
-                      label: 'Tail Speed',
-                      key: 'tailSpeed' as const,
-                      min: 0.45,
-                      max: 1.7,
-                      val: preferences.tailSpeed,
-                    },
-                    {
-                      label: 'Tail Swing Range',
-                      key: 'tailRange' as const,
-                      min: 0.45,
-                      max: 1.45,
-                      val: preferences.tailRange,
-                    },
-                    {
-                      label: 'Tail Intensity',
-                      key: 'tailIntensity' as const,
-                      min: 0.45,
-                      max: 1.45,
-                      val: preferences.tailIntensity,
-                    },
                   ].map((slider) => (
                     <label key={slider.key} className="block">
                       <div className="mb-1 flex justify-between text-[11px] text-slate-300">
@@ -1198,7 +1186,7 @@ export const RobotControlDashboard: React.FC<RobotControlDashboardProps> = ({
                 {preferences.history.length === 0 ? (
                   <p className="mt-2 text-xs text-slate-400">
                     Click Like or Dislike on Momo’s chat responses to watch Momo gradually adapt
-                    gesture energy, expression warmth, and tail liveliness.
+                    gesture energy and expression warmth.
                   </p>
                 ) : (
                   <div className="mt-2 space-y-1.5">

@@ -58,10 +58,10 @@ const DEFAULT_SETTINGS: MomoAssistantSettings = {
   openaiModel: 'gpt-4.1-mini',
   temperature: 0.7,
   responseStyle: 'cute_companion',
-  cadHeightMm: 170,
-  cadWidthMm: 142,
-  cadDepthMm: 130,
-  cadTargetWeightG: 540,
+  cadHeightMm: 125,
+  cadWidthMm: 90,
+  cadDepthMm: 80,
+  cadTargetWeightG: 360,
 };
 
 const DEFAULT_PROVIDER_STATUS: MomoProviderStatus = {
@@ -148,11 +148,11 @@ const DEFAULT_CAD_TOOLBAR: MomoCadToolbarState = {
 const INITIAL_WELCOME_MESSAGE: MomoChatMessage = {
   id: 'momo-welcome',
   sender: 'momo',
-  text: 'Hi! I’m PocketBuddy AI — Momo, your baby monkey companion & personal assistant. Ask me anything, use voice input, create reminders or tasks, or explore my 3D robotics architecture!',
+  text: 'Hi! I’m PocketBuddy AI — Momo, your compact mini AI companion & personal assistant. Ask me anything, use voice input, create reminders or tasks, or explore my 3D robotics architecture!',
   timestamp: Date.now(),
   plan: {
     id: 'welcome-plan',
-    text: 'Hi! I’m PocketBuddy AI — Momo, your baby monkey companion & personal assistant.',
+    text: 'Hi! I’m PocketBuddy AI — Momo, your compact mini AI companion & personal assistant.',
     emotion: 'happy',
     face_expression: 'happy',
     sound_effect: 'greeting',
@@ -232,7 +232,7 @@ export function App() {
   const [providerStatus, setProviderStatus] = useState<MomoProviderStatus>(DEFAULT_PROVIDER_STATUS);
   const [testingConnection, setTestingConnection] = useState(false);
 
-  // Live Momo 3D multimodal robot state — default idle is confident cute hands-on-hips
+  // Live Momo 3D multimodal robot state — default idle is relaxed standing_idle
   const [emotion, setEmotion] = useState<MomoEmotion>('happy');
   const [gesture, setGesture] = useState<MomoGesture>(DEFAULT_IDLE_GESTURE);
   const [headAction, setHeadAction] = useState<MomoHeadAction>('idle');
@@ -355,7 +355,26 @@ export function App() {
             availableOpenAIModels: st.availableOpenAIModels ?? prev.availableOpenAIModels,
           }));
           if (st.settings) {
-            setSettings((prev) => ({ ...prev, ...st.settings }));
+            setSettings((prev) => ({
+              ...prev,
+              ...st.settings,
+              cadHeightMm:
+                st.settings.cadHeightMm >= 105 && st.settings.cadHeightMm <= 155
+                  ? st.settings.cadHeightMm
+                  : DEFAULT_SETTINGS.cadHeightMm,
+              cadWidthMm:
+                st.settings.cadWidthMm >= 75 && st.settings.cadWidthMm <= 115
+                  ? st.settings.cadWidthMm
+                  : DEFAULT_SETTINGS.cadWidthMm,
+              cadDepthMm:
+                st.settings.cadDepthMm >= 65 && st.settings.cadDepthMm <= 105
+                  ? st.settings.cadDepthMm
+                  : DEFAULT_SETTINGS.cadDepthMm,
+              cadTargetWeightG:
+                st.settings.cadTargetWeightG >= 250 && st.settings.cadTargetWeightG <= 400
+                  ? st.settings.cadTargetWeightG
+                  : DEFAULT_SETTINGS.cadTargetWeightG,
+            }));
           }
         }
 
@@ -375,7 +394,26 @@ export function App() {
             }));
           }
           if (mem.settings) {
-            setSettings((prev) => ({ ...prev, ...mem.settings }));
+            setSettings((prev) => ({
+              ...prev,
+              ...mem.settings,
+              cadHeightMm:
+                mem.settings.cadHeightMm >= 105 && mem.settings.cadHeightMm <= 155
+                  ? mem.settings.cadHeightMm
+                  : DEFAULT_SETTINGS.cadHeightMm,
+              cadWidthMm:
+                mem.settings.cadWidthMm >= 75 && mem.settings.cadWidthMm <= 115
+                  ? mem.settings.cadWidthMm
+                  : DEFAULT_SETTINGS.cadWidthMm,
+              cadDepthMm:
+                mem.settings.cadDepthMm >= 65 && mem.settings.cadDepthMm <= 105
+                  ? mem.settings.cadDepthMm
+                  : DEFAULT_SETTINGS.cadDepthMm,
+              cadTargetWeightG:
+                mem.settings.cadTargetWeightG >= 250 && mem.settings.cadTargetWeightG <= 400
+                  ? mem.settings.cadTargetWeightG
+                  : DEFAULT_SETTINGS.cadTargetWeightG,
+            }));
           }
         }
       } catch {
@@ -484,7 +522,7 @@ export function App() {
         } else if (nextState === 'speaking') {
           setIsSpeaking(true);
         } else if (nextState === 'interrupted') {
-          // Immediately stop speaking & active gesture safely; smoothly return paws to hands-on-hips
+          // Immediately stop speaking & active gesture safely; smoothly return to standing_idle
           if (actionTimerRef.current) {
             window.clearTimeout(actionTimerRef.current);
             actionTimerRef.current = null;
@@ -495,7 +533,14 @@ export function App() {
           setGesture(DEFAULT_IDLE_GESTURE);
           setHeadAction('curious_tilt');
           setTailAction('neutral_idle');
-          setLastVoiceBehaviorLabel('Interrupted — hands on hips');
+          setLastVoiceBehaviorLabel('Interrupted — standing ready');
+        } else if (nextState === 'reconnecting') {
+          liveAudioLevelRef.current = 0;
+          setIsSpeaking(false);
+          setEmotion('thinking');
+          setGesture(DEFAULT_IDLE_GESTURE);
+          setHeadAction('curious_tilt');
+          setTailAction('neutral_idle');
         } else if (nextState === 'disconnected' || nextState === 'wake_armed') {
           liveAudioLevelRef.current = 0;
           setIsSpeaking(false);
@@ -746,7 +791,7 @@ export function App() {
   }, []);
 
   /**
-   * Synchronizes OLED face, sound effect, voice TTS, arms, head & tail to an action plan.
+   * Synchronizes OLED face, sound effect, voice TTS, arms, head & legs to an action plan.
    */
   const executeResponsePlan = useCallback((plan: MomoResponsePlan, speakText = true) => {
     if (actionTimerRef.current) {
@@ -1380,7 +1425,7 @@ export function App() {
         setTailAction('sleep_curl');
         setActivePlan({
           id: `dock-${Date.now()}`,
-          text: 'Docked on my monkey wireless charging pad — tail curled in cozy sleep mode (simulated telemetry).',
+          text: 'Docked on my compact wireless charging cradle — seated in cozy sleep mode (simulated telemetry).',
           emotion: 'sleepy',
           face_expression: 'sleepy',
           sound_effect: 'sleep',
@@ -1479,8 +1524,6 @@ export function App() {
           setCadToolbar((prev) => ({ ...prev, transparentShell: true }));
         } else if (tab === 'iot') {
           setCadToolbar((prev) => ({ ...prev, showIotNetwork: true }));
-        } else if (tab === 'power') {
-          setCadToolbar((prev) => ({ ...prev, showPowerSystem: true }));
         }
       }}
       cameraPreset={cameraPreset}

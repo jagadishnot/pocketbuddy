@@ -1,22 +1,32 @@
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import WebSocket from 'ws';
 import {
   ALLOWED_EMOTIONS,
   sanitizeActionPlan,
 } from './actionPlanner.ts';
 import {
+  executeGeminiWithRetryAndFallback,
   extractPlanFromModelOutput,
   getProviderStatus,
+  parseUpstreamAIError,
   ProviderConfigurationError,
   resolveProvider,
+  UpstreamAIError,
 } from './aiProviders.ts';
-import { MomoDatabase } from './db.ts';
+import { createApiApp } from './apiApp.ts';
+import { MomoDatabase, resolveDefaultDbPath } from './db.ts';
 import { ALLOWED_TOOL_NAMES, invokeAssistantTool } from './tools.ts';
+import vercelWsServer from '../api/voice/gemini-live.ts';
 import {
   buildMomoVoiceSystemInstruction,
   buildOpenAIRealtimeSessionRequest,
   createOpenAIRealtimeSession,
   executeVoiceAssistantTool,
+  formatGeminiConnectError,
   getOpenAIApiKeyIssue,
   getVoiceRealtimeStatus,
   isAmbiguousReminderTime,
@@ -336,3 +346,153 @@ test('Real-time voice backend sanitizes config, builds multilingual prompt, and 
     db.close();
   }
 });
+
+test('Vercel DB path resolves to os.tmpdir() and Gemini Live WebSocket route answers HTTP 426 probe + WebSocket upgrade', async () => {
+  const vercelPath = resolveDefaultDbPath({ VERCEL: '1' } as NodeJS.ProcessEnv);
+  assert.equal(vercelPath, path.join(os.tmpdir(), 'momo-studio.db'));
+
+  const customPath = resolveDefaultDbPath({ MOMO_DB_PATH: '/tmp/custom-momo.db' } as NodeJS.ProcessEnv);
+  assert.equal(customPath, '/tmp/custom-momo.db');
+
+  // Verify Express API exposes HTTP 426 JSON diagnostic on /api/voice/gemini-live
+  const app = createApiApp();
+  const apiServer = http.createServer(app);
+  await new Promise<void>((resolve) => apiServer.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const addr = apiServer.address();
+    assert.ok(addr && typeof addr === 'object');
+    const probeRes = await fetch(`http://127.0.0.1:${addr.port}/api/voice/gemini-live`);
+    assert.equal(probeRes.status, 426);
+    const probeJson = (await probeRes.json()) as { upgradeRequired?: boolean; model?: string };
+    assert.equal(probeJson.upgradeRequired, true);
+    assert.equal(probeJson.model, 'gemini-4-live');
+  } finally {
+    await new Promise<void>((resolve) => apiServer.close(() => resolve()));
+  }
+
+  // Verify Vercel Fluid Compute WebSocket Function handles both HTTP 426 probe and real WS ping/pong
+  await new Promise<void>((resolve) => vercelWsServer.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const addr = vercelWsServer.address();
+    assert.ok(addr && typeof addr === 'object');
+
+    const httpProbe = await fetch(`http://127.0.0.1:${addr.port}/api/voice/gemini-live`);
+    assert.equal(httpProbe.status, 426);
+    const httpJson = (await httpProbe.json()) as { runtime?: string; upgradeRequired?: boolean };
+    assert.equal(httpJson.upgradeRequired, true);
+    assert.equal(httpJson.runtime, 'vercel-fluid-compute');
+
+    const pongMsg = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${addr.port}/api/voice/gemini-live`);
+      ws.on('open', () => {
+        ws.send(JSON.stringify({ type: 'ping' }));
+      });
+      ws.on('message', (data) => {
+        const parsed = JSON.parse(data.toString()) as Record<string, unknown>;
+        ws.close(1000, 'test done');
+        resolve(parsed);
+      });
+      ws.on('error', reject);
+    });
+    assert.equal(pongMsg.type, 'pong');
+  } finally {
+    await new Promise<void>((resolve) => vercelWsServer.close(() => resolve()));
+  }
+});
+
+test('Upstream 503 UNAVAILABLE JSON errors are formatted cleanly and retried with Gemini model fallback', async () => {
+  const raw503 =
+    '{"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","status":"UNAVAILABLE"}}';
+
+  const parsed503 = parseUpstreamAIError(new Error(raw503), 'gemini', 'gemini-4-hydrogen');
+  assert.equal(parsed503.statusCode, 503);
+  assert.equal(parsed503.code, 'GEMINI_HIGH_DEMAND');
+  assert.equal(parsed503.retryable, true);
+  assert.equal(parsed503.message.includes('{'), false);
+  assert.match(parsed503.message, /high demand/i);
+  assert.match(parsed503.setupInstructions ?? '', /Flash-Lite/i);
+
+  const parsedVoice503 = formatGeminiConnectError(new Error(raw503));
+  assert.equal(parsedVoice503.code, 'GEMINI_HIGH_DEMAND');
+  assert.equal(parsedVoice503.message.includes('{'), false);
+  assert.match(parsedVoice503.message, /503 UNAVAILABLE/i);
+
+  const parsed429 = parseUpstreamAIError(
+    new Error('{"error":{"code":429,"message":"Resource exhausted","status":"RESOURCE_EXHAUSTED"}}'),
+    'gemini'
+  );
+  assert.equal(parsed429.statusCode, 429);
+  assert.equal(parsed429.retryable, true);
+
+  // 1. Recovers on retry of primary model without switching
+  let retryCalls = 0;
+  const recovered = await executeGeminiWithRetryAndFallback({
+    preferredModel: 'gemini-4-hydrogen',
+    attemptsPerModel: 2,
+    baseDelayMs: 0,
+    operation: async (model) => {
+      retryCalls++;
+      if (retryCalls === 1) {
+        throw new Error(raw503);
+      }
+      return `ok:${model}`;
+    },
+  });
+  assert.equal(recovered.model, 'gemini-4-hydrogen');
+  assert.equal(recovered.result, 'ok:gemini-4-hydrogen');
+  assert.equal(recovered.attempts, 2);
+
+  // 2. Falls back to gemini-3.5-flash-lite when gemini-4-hydrogen stays 503 UNAVAILABLE
+  const triedModels: string[] = [];
+  const fellBack = await executeGeminiWithRetryAndFallback({
+    preferredModel: 'gemini-4-hydrogen',
+    attemptsPerModel: 2,
+    baseDelayMs: 0,
+    operation: async (model) => {
+      triedModels.push(model);
+      if (model === 'gemini-4-hydrogen') {
+        throw new Error(raw503);
+      }
+      return `ok:${model}`;
+    },
+  });
+  assert.deepEqual(triedModels, ['gemini-4-hydrogen', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite']);
+  assert.equal(fellBack.model, 'gemini-3.5-flash-lite');
+  assert.equal(fellBack.result, 'ok:gemini-3.5-flash-lite');
+
+  // 3. Never retries non-retryable auth errors
+  let authCalls = 0;
+  await assert.rejects(
+    () =>
+      executeGeminiWithRetryAndFallback({
+        preferredModel: 'gemini-4-hydrogen',
+        attemptsPerModel: 2,
+        baseDelayMs: 0,
+        operation: async () => {
+          authCalls++;
+          throw new Error('{"error":{"code":401,"message":"API_KEY_INVALID","status":"UNAUTHENTICATED"}}');
+        },
+      }),
+    (err: unknown) => err instanceof UpstreamAIError && err.statusCode === 401 && err.retryable === false
+  );
+  assert.equal(authCalls, 1);
+
+  // 4. Throws clean 503 UpstreamAIError when all candidate models remain 503
+  await assert.rejects(
+    () =>
+      executeGeminiWithRetryAndFallback({
+        preferredModel: 'gemini-4-hydrogen',
+        attemptsPerModel: 2,
+        baseDelayMs: 0,
+        operation: async () => {
+          throw new Error(raw503);
+        },
+      }),
+    (err: unknown) =>
+      err instanceof UpstreamAIError &&
+      err.statusCode === 503 &&
+      err.code === 'GEMINI_HIGH_DEMAND' &&
+      !err.message.includes('{')
+  );
+});
+

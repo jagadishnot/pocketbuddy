@@ -92,9 +92,9 @@ export const PowerChargingPanel: React.FC<PowerChargingPanelProps> = ({
             <div className="flex items-center gap-2.5">
               <Zap className="h-4 w-4 text-cyan-300" />
               <div>
-                <div className="text-xs font-semibold">Wireless Monkey Dock (5W Qi)</div>
+                <div className="text-xs font-semibold">Wireless Charging Cradle (5W Qi)</div>
                 <div className="text-[10px] text-slate-400">
-                  Rx Coil → Rectifier → Charger IC · Auto sleep curl
+                  Rx Coil → Rectifier → Charger IC · Auto sleep tuck
                 </div>
               </div>
             </div>
@@ -270,7 +270,7 @@ export const PowerChargingPanel: React.FC<PowerChargingPanelProps> = ({
         <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-3">
           <div className="flex items-center gap-2 text-xs text-slate-300">
             <Moon className="h-3.5 w-3.5 text-violet-300" />
-            <span>Cozy Sleep Mode (Tail Curled)</span>
+            <span>Cozy Sleep Mode (Seated Tuck)</span>
           </div>
           <button
             type="button"

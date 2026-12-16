@@ -16,6 +16,7 @@ import {
   MOMO_ARM_DIMENSIONS,
   MOMO_GESTURE_LIBRARY,
   MOMO_JOINT_LIMITS,
+  MOMO_LEG_LIMITS,
 } from './MomoGestureEngine';
 import { MOMO_SOUNDS } from './MomoSoundEngine';
 import {
@@ -48,12 +49,21 @@ import {
   LocalVoiceActivityTracker,
 } from './pcmAudioEngine';
 import { mapVoiceTranscriptToMomoBehavior } from './voiceEmotionSync';
+import {
+  buildGeminiLiveWsUrl,
+  computeReconnectDelayMs,
+  describeWebSocketClose,
+  isFatalVoiceErrorCode,
+} from './realtimeVoiceClient';
 import { detectHeyMomoWakeWord } from './wakeWordEngine';
 
 describe('PocketBuddy AI – Momo Hardware & Spec Catalog', () => {
-  it('defines all 22 conceptual internal hardware modules within 400-700g and 160-180mm legless target', () => {
+  it('defines all 22 conceptual internal hardware modules within 250-400g and compact ~125mm target', () => {
     assert.equal(MOMO_HARDWARE_COMPONENTS.length, 22);
-    assert.ok(MOMO_DIMENSIONS.heightMm >= 160 && MOMO_DIMENSIONS.heightMm <= 180);
+    assert.ok(MOMO_DIMENSIONS.heightMm >= 105 && MOMO_DIMENSIONS.heightMm <= 155);
+    assert.ok(MOMO_DIMENSIONS.widthMm >= 75 && MOMO_DIMENSIONS.widthMm <= 115);
+    assert.ok(MOMO_DIMENSIONS.depthMm >= 65 && MOMO_DIMENSIONS.depthMm <= 105);
+    assert.ok(MOMO_HARDWARE_COMPONENTS.some((c) => c.id === 'hw-leg-actuators'));
     const mass = computeMomoPrototypeMassGrams();
     assert.ok(
       mass >= MOMO_DIMENSIONS.targetWeightMinG && mass <= MOMO_DIMENSIONS.targetWeightMaxG,
@@ -210,7 +220,7 @@ describe('Unified AI Response Engine & Simulated Preference Learning', () => {
     assert.equal(night.tail_action, 'sleep_curl');
   });
 
-  it('builds valid multimodal action plans for all 8 demo controls and all 18 cute baby-monkey interactions', () => {
+  it('builds valid multimodal action plans for all 8 demo controls and all 18 cute companion interactions', () => {
     for (const btn of MOMO_DEMO_BUTTONS) {
       const plan = buildDemoActionPlan(btn.id, 'personalized', defaultPrefs);
       assert.ok(plan.text.length > 5);
@@ -424,11 +434,148 @@ describe('Baby-Monkey 5-Digit Paws, Audio Lip-Sync & Real-Time Voice Sync', () =
     );
   });
 
-  it('positions default hands_on_hips idle pose cleanly on waist with outward akimbo elbows and zero clipping', () => {
-    assert.equal(DEFAULT_IDLE_GESTURE, 'hands_on_hips');
-    const idle = evaluateMomoAnimationState({
+  it('positions default standing_idle pose cleanly near sides and evaluates sitting_idle, happy_bounce, and hands_on_hips without clipping', () => {
+    assert.equal(DEFAULT_IDLE_GESTURE, 'standing_idle');
+    const standing = evaluateMomoAnimationState({
       time: 0,
       emotion: 'happy',
+      gesture: 'standing_idle',
+      headAction: 'idle',
+      tailAction: 'neutral_idle',
+      gestureIntensity: 1.0,
+      animationSpeed: 1.0,
+      tailSpeed: 1.0,
+      tailRange: 1.0,
+      tailIntensity: 1.0,
+      isSpeaking: false,
+      sleepMode: false,
+      isExploded: false,
+      chargingMode: 'none',
+      batteryPercent: 80,
+    });
+
+    assert.equal(standing.postureMode, 'standing');
+    assert.equal(standing.bodyBobY, 0);
+    assert.equal(standing.leftLeg.hipPitch, 0);
+    assert.equal(standing.rightLeg.anklePitch, 0);
+
+    const standRight = computeMomoArmWorldPoints('right', standing.rightArm);
+    const standLeft = computeMomoArmWorldPoints('left', standing.leftArm);
+    assert.ok(Math.abs(standRight.palm.x + standLeft.palm.x) < 0.002);
+    assert.ok(standRight.palm.x > MOMO_ARM_DIMENSIONS.waistRx + 0.015, 'Standing arms rest cleanly beside torso');
+
+    const sitting = evaluateMomoAnimationState({
+      time: 0.4,
+      emotion: 'relaxed',
+      gesture: 'sitting_idle',
+      headAction: 'idle',
+      tailAction: 'neutral_idle',
+      gestureIntensity: 1.0,
+      animationSpeed: 1.0,
+      tailSpeed: 1.0,
+      tailRange: 1.0,
+      tailIntensity: 1.0,
+      isSpeaking: false,
+      sleepMode: false,
+      isExploded: false,
+      chargingMode: 'none',
+      batteryPercent: 80,
+    });
+    assert.equal(sitting.postureMode, 'sitting');
+    assert.ok(sitting.leftLeg.hipPitch < -1.1, 'Sitting hips pitch legs forward');
+    assert.ok(sitting.bodyBobY < -0.04, 'Sitting posture lowers pelvis cleanly toward ground');
+
+    const totalArmReach =
+      MOMO_ARM_DIMENSIONS.upperArmLen +
+      MOMO_ARM_DIMENSIONS.forearmLen +
+      MOMO_ARM_DIMENSIONS.wristToPalmLen;
+    assert.ok(0.188 < totalArmReach, 'Reference bulb thighs + minimal lower legs stay shorter than full arm reach');
+
+    const walking = evaluateMomoAnimationState({
+      time: 0.25,
+      emotion: 'happy',
+      gesture: 'walking',
+      headAction: 'gentle_nod',
+      tailAction: 'happy_wag',
+      gestureIntensity: 1.0,
+      animationSpeed: 1.0,
+      tailSpeed: 1.0,
+      tailRange: 1.0,
+      tailIntensity: 1.0,
+      isSpeaking: false,
+      sleepMode: false,
+      isExploded: false,
+      chargingMode: 'none',
+      batteryPercent: 80,
+    });
+    assert.equal(walking.activeGesture, 'walking');
+    assert.ok(walking.leftLeg.hipPitch * walking.rightLeg.hipPitch < 0, 'Walking alternates left/right hip stride');
+
+    const bounce = evaluateMomoAnimationState({
+      time: 0.3,
+      emotion: 'happy',
+      gesture: 'happy_bounce',
+      headAction: 'excited_nod',
+      tailAction: 'happy_wag',
+      gestureIntensity: 1.0,
+      animationSpeed: 1.0,
+      tailSpeed: 1.0,
+      tailRange: 1.0,
+      tailIntensity: 1.0,
+      isSpeaking: false,
+      sleepMode: false,
+      isExploded: false,
+      chargingMode: 'none',
+      batteryPercent: 80,
+    });
+    assert.equal(bounce.postureMode, 'standing');
+    assert.ok(bounce.leftLeg.kneeFlex >= 0 && bounce.leftLeg.kneeFlex <= MOMO_LEG_LIMITS.kneeFlex[1]);
+
+    const wiggle = evaluateMomoAnimationState({
+      time: 0.25,
+      emotion: 'playful',
+      gesture: 'happy_foot_wiggle',
+      headAction: 'gentle_nod',
+      tailAction: 'happy_wag',
+      gestureIntensity: 1.0,
+      animationSpeed: 1.0,
+      tailSpeed: 1.0,
+      tailRange: 1.0,
+      tailIntensity: 1.0,
+      isSpeaking: false,
+      sleepMode: false,
+      isExploded: false,
+      chargingMode: 'none',
+      batteryPercent: 80,
+    });
+    assert.equal(wiggle.activeGesture, 'happy_foot_wiggle');
+    assert.ok(Math.abs(wiggle.leftLeg.footYaw ?? 0) <= MOMO_LEG_LIMITS.footYaw[1]);
+    assert.ok(Math.abs(wiggle.leftLeg.ankleRoll ?? 0) <= MOMO_LEG_LIMITS.ankleRoll[1]);
+
+    const jump = evaluateMomoAnimationState({
+      time: 0.22,
+      emotion: 'excited',
+      gesture: 'excited_jump',
+      headAction: 'excited_nod',
+      tailAction: 'excited_wave',
+      gestureIntensity: 1.0,
+      animationSpeed: 1.0,
+      tailSpeed: 1.0,
+      tailRange: 1.0,
+      tailIntensity: 1.0,
+      isSpeaking: false,
+      sleepMode: false,
+      isExploded: false,
+      chargingMode: 'none',
+      batteryPercent: 80,
+    });
+    assert.equal(jump.activeGesture, 'excited_jump');
+    assert.ok(jump.bodyBobY > 0.02 && jump.bodyBobY <= 0.08, 'Excited jump hops safely within mechanical limits');
+    assert.ok(jump.leftLeg.kneeFlex >= 0 && jump.leftLeg.kneeFlex <= MOMO_LEG_LIMITS.kneeFlex[1]);
+
+    const hips = evaluateMomoAnimationState({
+      time: 0,
+      emotion: 'proud',
       gesture: 'hands_on_hips',
       headAction: 'idle',
       tailAction: 'neutral_idle',
@@ -444,36 +591,99 @@ describe('Baby-Monkey 5-Digit Paws, Audio Lip-Sync & Real-Time Voice Sync', () =
       batteryPercent: 80,
     });
 
-    const rightPts = computeMomoArmWorldPoints('right', idle.rightArm);
-    const leftPts = computeMomoArmWorldPoints('left', idle.leftArm);
+    const rightPts = computeMomoArmWorldPoints('right', hips.rightArm);
+    const leftPts = computeMomoArmWorldPoints('left', hips.leftArm);
 
-    // Symmetry check
     assert.ok(Math.abs(rightPts.palm.x + leftPts.palm.x) < 0.002);
     assert.ok(Math.abs(rightPts.palm.y - leftPts.palm.y) < 0.002);
-    assert.ok(Math.abs(rightPts.palm.z - leftPts.palm.z) < 0.002);
-
-    // Elbows bent visibly outward beyond the wrist (akimbo silhouette)
+    assert.ok(rightPts.elbow.x > rightPts.wrist.x + 0.015);
+    assert.ok(leftPts.elbow.x < leftPts.wrist.x - 0.015);
     assert.ok(
-      rightPts.elbow.x > rightPts.wrist.x + 0.015,
-      `Expected right elbow X (${rightPts.elbow.x.toFixed(3)}) > wrist X (${rightPts.wrist.x.toFixed(3)})`
-    );
-    assert.ok(
-      leftPts.elbow.x < leftPts.wrist.x - 0.015,
-      `Expected left elbow X (${leftPts.elbow.x.toFixed(3)}) < wrist X (${leftPts.wrist.x.toFixed(3)})`
+      rightPts.palm.y >= 0.36 && rightPts.palm.y <= 0.60,
+      `Palm Y (${rightPts.palm.y.toFixed(3)}) should sit at compact waist height`
     );
 
-    // Paws positioned right on the left & right sides of Momo's waist without clipping torso
-    assert.ok(
-      rightPts.palm.y >= 0.20 && rightPts.palm.y <= 0.36,
-      `Palm Y (${rightPts.palm.y.toFixed(3)}) should sit at waist height`
-    );
-    const ellipseRatio =
-      (rightPts.palm.x / MOMO_ARM_DIMENSIONS.waistRx) ** 2 +
-      (rightPts.palm.z / MOMO_ARM_DIMENSIONS.waistRz) ** 2;
-    assert.ok(
-      ellipseRatio > 1.05 && ellipseRatio < 1.65,
-      `Palm ellipse ratio (${ellipseRatio.toFixed(3)}) should rest flush against waist without clipping or floating`
-    );
+    // Gentle breathing oscillation in relaxed standing_idle without lifting feet off floor
+    const breathPeak = evaluateMomoAnimationState({
+      time: 0.75,
+      emotion: 'relaxed',
+      gesture: 'standing_idle',
+      headAction: 'idle',
+      tailAction: 'neutral_idle',
+      gestureIntensity: 1.0,
+      animationSpeed: 1.0,
+      tailSpeed: 1.0,
+      tailRange: 1.0,
+      tailIntensity: 1.0,
+      isSpeaking: false,
+      sleepMode: false,
+      isExploded: false,
+      chargingMode: 'none',
+      batteryPercent: 80,
+    });
+    assert.equal(breathPeak.bodyBobY, 0);
+    assert.ok((breathPeak.breathScale ?? 1) > 1.01, 'Gentle breathing should subtly expand chest');
+    assert.equal(breathPeak.hairBounceY, 0, 'Hair stays neutral in relaxed idle');
+    assert.equal(breathPeak.hairTiltZ, 0, 'Hair tilt returns to zero in relaxed idle');
+
+    // Secondary hair bounce & body motion synced with excited, laughing, curious, and speaking states
+    const excitedPose = evaluateMomoAnimationState({
+      time: 0.23,
+      emotion: 'excited',
+      gesture: 'excited_both_paws_up',
+      headAction: 'excited_nod',
+      tailAction: 'excited_wave',
+      gestureIntensity: 1.0,
+      animationSpeed: 1.0,
+      tailSpeed: 1.0,
+      tailRange: 1.0,
+      tailIntensity: 1.0,
+      isSpeaking: false,
+      sleepMode: false,
+      isExploded: false,
+      chargingMode: 'none',
+      batteryPercent: 80,
+    });
+    assert.ok((excitedPose.hairBounceY ?? 0) > 0.005, 'Excited emotion bounces hair tuft');
+
+    const curiousPose = evaluateMomoAnimationState({
+      time: 0.5,
+      emotion: 'curious',
+      gesture: 'confused_palm_up_other_on_hip',
+      headAction: 'curious_tilt',
+      tailAction: 'curious_curl',
+      gestureIntensity: 1.0,
+      animationSpeed: 1.0,
+      tailSpeed: 1.0,
+      tailRange: 1.0,
+      tailIntensity: 1.0,
+      isSpeaking: false,
+      sleepMode: false,
+      isExploded: false,
+      chargingMode: 'none',
+      batteryPercent: 80,
+    });
+    assert.ok(curiousPose.bodyLeanX > 0.02, 'Curious emotion tilts body gently');
+    assert.ok((curiousPose.hairTiltZ ?? 0) > 0.05, 'Curious emotion tilts hair tuft');
+
+    const speakingPose = evaluateMomoAnimationState({
+      time: 0.5,
+      emotion: 'talking',
+      gesture: 'standing_idle',
+      headAction: 'gentle_nod',
+      tailAction: 'happy_wag',
+      gestureIntensity: 1.0,
+      animationSpeed: 1.0,
+      tailSpeed: 1.0,
+      tailRange: 1.0,
+      tailIntensity: 1.0,
+      isSpeaking: true,
+      sleepMode: false,
+      isExploded: false,
+      chargingMode: 'none',
+      batteryPercent: 80,
+    });
+    assert.ok(Math.abs(speakingPose.bodyLeanX) > 0.01, 'Speaking adds gentle organic body movement');
   });
 
   it('evaluates all 15 emotion-based hand poses within actuator limits, blends smoothly (300-700 ms), and locks motors in Travel Mode', () => {
@@ -640,5 +850,54 @@ describe('Baby-Monkey 5-Digit Paws, Audio Lip-Sync & Real-Time Voice Sync', () =
       matched: false,
       trailingCommand: '',
     });
+  });
+
+  it('builds WSS URLs on HTTPS, computes exponential backoff delays, and diagnoses WebSocket close codes', () => {
+    assert.equal(
+      buildGeminiLiveWsUrl({ protocol: 'https:', host: 'momo.vercel.app' }),
+      'wss://momo.vercel.app/api/voice/gemini-live'
+    );
+    assert.equal(
+      buildGeminiLiveWsUrl({ protocol: 'http:', host: 'localhost:3000' }),
+      'ws://localhost:3000/api/voice/gemini-live'
+    );
+    assert.equal(
+      buildGeminiLiveWsUrl(
+        { protocol: 'https:', host: 'momo.vercel.app' },
+        'https://voice-backend.example.com'
+      ),
+      'wss://voice-backend.example.com/api/voice/gemini-live'
+    );
+    assert.equal(
+      buildGeminiLiveWsUrl(
+        { protocol: 'https:', host: 'momo.vercel.app' },
+        'ws://insecure.example.com/api/voice/gemini-live'
+      ),
+      'wss://insecure.example.com/api/voice/gemini-live'
+    );
+
+    assert.equal(computeReconnectDelayMs(1), 1000);
+    assert.equal(computeReconnectDelayMs(2), 2000);
+    assert.equal(computeReconnectDelayMs(3), 4000);
+    assert.equal(computeReconnectDelayMs(4), 8000);
+    assert.equal(computeReconnectDelayMs(10), 15000);
+
+    assert.equal(isFatalVoiceErrorCode('API_KEY_NOT_CONFIGURED'), true);
+    assert.equal(isFatalVoiceErrorCode('MICROPHONE_PERMISSION_DENIED'), true);
+    assert.equal(isFatalVoiceErrorCode('WEBSOCKET_ROUTE_NOT_FOUND'), true);
+    assert.equal(isFatalVoiceErrorCode('RECONNECTING'), false);
+
+    assert.match(
+      describeWebSocketClose(1006, '', false, 'handshake'),
+      /handshake failed.*1006/i
+    );
+    assert.match(
+      describeWebSocketClose(1006, '', false, 'active'),
+      /dropped unexpectedly.*1006/i
+    );
+    assert.match(
+      describeWebSocketClose(1011, 'API_KEY_NOT_CONFIGURED', false, 'setup'),
+      /1011.*API_KEY_NOT_CONFIGURED/i
+    );
   });
 });

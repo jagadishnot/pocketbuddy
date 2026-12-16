@@ -9,9 +9,27 @@ interface MomoFaceProps {
   elapsedRef: React.MutableRefObject<number>;
 }
 
+function createRoundedRectShape(width: number, height: number, radius: number): THREE.Shape {
+  const hw = width / 2;
+  const hh = height / 2;
+  const r = Math.min(radius, hw, hh);
+  const s = new THREE.Shape();
+  s.moveTo(-hw + r, -hh);
+  s.lineTo(hw - r, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  s.lineTo(hw, hh - r);
+  s.quadraticCurveTo(hw, hh, hw - r, hh);
+  s.lineTo(-hw + r, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  s.lineTo(-hw, -hh + r);
+  s.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  return s;
+}
+
 /**
- * Oversized curved glossy black oval OLED face display embedded flush inside
- * baby-monkey Momo's warm copper bezel. Renders sparkling eyes, blush, muzzle, and mouth.
+ * Oversized glossy black rounded-rectangular OLED face display embedded cleanly
+ * inside Momo's thin brushed-copper bezel. Renders large sparkling eyes, animated eyebrows,
+ * rosy blush cheeks, and live lip-synced mouth across all 25 expressions.
  */
 export const MomoFace: React.FC<MomoFaceProps> = ({ animStateRef, elapsedRef }) => {
   const { gl } = useThree();
@@ -20,7 +38,7 @@ export const MomoFace: React.FC<MomoFaceProps> = ({ animStateRef, elapsedRef }) 
   const { canvas, ctx, texture } = useMemo(() => {
     const c = document.createElement('canvas');
     c.width = 512;
-    c.height = 320;
+    c.height = 340;
     const context = c.getContext('2d')!;
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -30,56 +48,21 @@ export const MomoFace: React.FC<MomoFaceProps> = ({ animStateRef, elapsedRef }) 
     return { canvas: c, ctx: context, texture: tex };
   }, [gl]);
 
-  // Smooth oversized baby-monkey elliptical OLED dome (Rx = 0.495, Ry = 0.342)
+  // Rounded-rectangular OLED screen surface matching copper bezel opening (0.845 × 0.515, r = 0.122)
   const screenGeo = useMemo(() => {
-    const rings = 14;
-    const segments = 60;
-    const rx = 0.495;
-    const ry = 0.342;
-    const domeBulge = 0.064;
-
-    const positions: number[] = [];
-    const uvs: number[] = [];
-    const indices: number[] = [];
-
-    positions.push(0, 0, domeBulge);
-    uvs.push(0.5, 0.5);
-
-    for (let r = 1; r <= rings; r++) {
-      const frac = r / rings;
-      const z = domeBulge * Math.cos((frac * Math.PI) / 2);
-      for (let s = 0; s < segments; s++) {
-        const theta = (s / segments) * Math.PI * 2;
-        const nx = Math.cos(theta) * frac;
-        const ny = Math.sin(theta) * frac;
-        positions.push(nx * rx, ny * ry, z);
-        uvs.push(0.5 + nx * 0.48, 0.5 + ny * 0.48);
-      }
+    const w = 0.845;
+    const h = 0.515;
+    const shape = createRoundedRectShape(w, h, 0.122);
+    const geo = new THREE.ShapeGeometry(shape, 24);
+    const pos = geo.attributes.position;
+    const uvs = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      uvs[i * 2] = x / w + 0.5;
+      uvs[i * 2 + 1] = y / h + 0.5;
     }
-
-    for (let s = 0; s < segments; s++) {
-      const next = (s + 1) % segments;
-      indices.push(0, 1 + s, 1 + next);
-    }
-
-    for (let r = 1; r < rings; r++) {
-      const innerStart = 1 + (r - 1) * segments;
-      const outerStart = 1 + r * segments;
-      for (let s = 0; s < segments; s++) {
-        const next = (s + 1) % segments;
-        const i0 = innerStart + s;
-        const i1 = innerStart + next;
-        const o0 = outerStart + s;
-        const o1 = outerStart + next;
-        indices.push(i0, o0, o1);
-        indices.push(i0, o1, i1);
-      }
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geo.setIndex(indices);
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.computeVertexNormals();
     return geo;
   }, []);
@@ -130,8 +113,9 @@ export const MomoFace: React.FC<MomoFaceProps> = ({ animStateRef, elapsedRef }) 
   });
 
   return (
-    <group position={[0, -0.018, 0.51]} name="momo-oled-face">
-      <mesh geometry={screenGeo} position={[0, 0, -0.008]}>
+    <group position={[0, -0.01, 0.383]} name="momo-oled-face">
+      {/* Recessed glossy black backing plate */}
+      <mesh geometry={screenGeo} position={[0, 0, -0.005]}>
         <meshPhysicalMaterial
           color="#04070d"
           roughness={0.08}
@@ -140,14 +124,28 @@ export const MomoFace: React.FC<MomoFaceProps> = ({ animStateRef, elapsedRef }) 
           clearcoatRoughness={0.06}
         />
       </mesh>
+      {/* Active luminous OLED pixel plane */}
       <mesh geometry={screenGeo}>
         <meshStandardMaterial
           map={texture}
           emissive="#ffffff"
           emissiveMap={texture}
           emissiveIntensity={1.25}
-          roughness={0.12}
+          roughness={0.14}
           metalness={0.04}
+        />
+      </mesh>
+      {/* Protective glossy front glass cover sheet */}
+      <mesh geometry={screenGeo} position={[0, 0, 0.003]}>
+        <meshPhysicalMaterial
+          color="#ffffff"
+          roughness={0.05}
+          metalness={0.0}
+          clearcoat={1.0}
+          clearcoatRoughness={0.04}
+          transparent
+          opacity={0.06}
+          depthWrite={false}
         />
       </mesh>
     </group>

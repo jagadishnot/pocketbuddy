@@ -7,6 +7,7 @@ export type LiveVoiceConnectionState =
   | 'disconnected'
   | 'wake_armed'
   | 'connecting'
+  | 'reconnecting'
   | 'listening'
   | 'thinking'
   | 'speaking'
@@ -61,6 +62,107 @@ export interface LiveVoiceCallbacks {
   onLatencyUpdate: (metrics: VoiceLatencyMetrics) => void;
 }
 
+export const GEMINI_LIVE_WS_PATH = '/api/voice/gemini-live';
+export const MAX_RECONNECT_ATTEMPTS = 4;
+const SETUP_TIMEOUT_MS = 15_000;
+
+const FATAL_VOICE_ERROR_CODES = new Set([
+  'API_KEY_NOT_CONFIGURED',
+  'GEMINI_API_KEY_INVALID',
+  'GEMINI_PERMISSION_DENIED',
+  'GEMINI_MODEL_UNAVAILABLE',
+  'MICROPHONE_PERMISSION_DENIED',
+  'WEBSOCKET_ROUTE_NOT_FOUND',
+  'WEBSOCKET_UPGRADE_UNSUPPORTED',
+]);
+
+export function isFatalVoiceErrorCode(code: string | undefined): boolean {
+  return Boolean(code && FATAL_VOICE_ERROR_CODES.has(code));
+}
+
+/**
+ * Builds the Gemini Live WebSocket URL:
+ * - Always uses `wss:` on HTTPS origins (production Vercel / Cloud Run) and `ws:` on HTTP.
+ * - Supports an optional explicit override (e.g. `VITE_VOICE_WS_URL`), upgrading `https://` -> `wss://`
+ *   and `http://` -> `ws://`, and appending `/api/voice/gemini-live` if only an origin was given.
+ */
+export function buildGeminiLiveWsUrl(
+  locationLike: { protocol: string; host: string },
+  explicitUrl?: string
+): string {
+  const override = typeof explicitUrl === 'string' ? explicitUrl.trim() : '';
+  if (override) {
+    let normalized = override;
+    if (normalized.startsWith('https://')) {
+      normalized = `wss://${normalized.slice('https://'.length)}`;
+    } else if (normalized.startsWith('http://')) {
+      normalized = `ws://${normalized.slice('http://'.length)}`;
+    } else if (normalized.startsWith('/')) {
+      const proto = locationLike.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${proto}//${locationLike.host}${normalized}`;
+    }
+    try {
+      const parsed = new URL(normalized);
+      if (locationLike.protocol === 'https:' && parsed.protocol === 'ws:') {
+        parsed.protocol = 'wss:';
+      }
+      if (!parsed.pathname || parsed.pathname === '/') {
+        parsed.pathname = GEMINI_LIVE_WS_PATH;
+      }
+      return parsed.toString();
+    } catch {
+      // Fall through to same-origin default if invalid override
+    }
+  }
+
+  const proto = locationLike.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${locationLike.host}${GEMINI_LIVE_WS_PATH}`;
+}
+
+/**
+ * Computes exponential backoff delay (ms) for automatic WebSocket reconnection:
+ * attempt 1 -> 1000ms, attempt 2 -> 2000ms, attempt 3 -> 4000ms, attempt 4 -> 8000ms (capped at 15000ms).
+ */
+export function computeReconnectDelayMs(attempt: number, baseMs = 1000, maxMs = 15_000): number {
+  const safeAttempt = Math.max(1, Math.floor(attempt));
+  return Math.min(maxMs, baseMs * Math.pow(2, safeAttempt - 1));
+}
+
+/**
+ * Produces a clear, human-readable diagnostic summary for WebSocket close codes.
+ */
+export function describeWebSocketClose(
+  code: number,
+  reason: string,
+  wasClean: boolean,
+  stage: 'handshake' | 'setup' | 'active'
+): string {
+  const trimmedReason = reason.trim();
+  const suffix = trimmedReason ? ` (${trimmedReason})` : '';
+  if (code === 1000 && wasClean) {
+    return `WebSocket closed cleanly (code 1000)${suffix}.`;
+  }
+  if (code === 1001) {
+    return `Server is restarting or navigating away (code 1001)${suffix}.`;
+  }
+  if (code === 1006) {
+    if (stage === 'handshake') {
+      return `WebSocket handshake failed before connecting (code 1006). The backend WebSocket route may be unreachable or rejected the upgrade.`;
+    }
+    return `Connection dropped unexpectedly (code 1006 — network interruption or serverless duration limit)${suffix}.`;
+  }
+  if (code === 1008) {
+    return `Connection rejected by server policy or authentication (code 1008)${suffix}.`;
+  }
+  if (code === 1011) {
+    return `Server encountered an error while handling the Gemini Live session (code 1011)${suffix}.`;
+  }
+  if (code === 1012 || code === 1013) {
+    return `Server is temporarily restarting or overloaded (code ${code})${suffix}.`;
+  }
+  return `WebSocket closed during ${stage} (code ${code}${wasClean ? ', clean' : ', unclean'})${suffix}.`;
+}
+
 function isMicPermissionError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const name = 'name' in err ? String((err as { name?: unknown }).name) : '';
@@ -112,18 +214,27 @@ export function extractFriendlyErrorMessage(rawText: string, fallback: string): 
 
 /**
  * Unified Alexa-like real-time two-way AI voice client supporting:
- * 1) Google Gemini Live API (/api/voice/gemini-live) with 64ms PCM streaming, local + server VAD barge-in & mid-session context updates
- * 2) OpenAI Realtime API (/api/voice/openai-session) with WebRTC, 360ms server_vad, instant response.cancel barge-in & SQLite tool execution
+ * 1) Google Gemini Live API (/api/voice/gemini-live) with WSS, strict setupComplete-gated
+ *    64ms PCM streaming, exponential backoff reconnection, close-code diagnostics & barge-in
+ * 2) OpenAI Realtime API (/api/voice/openai-session) WebRTC fallback
  */
 export class RealtimeVoiceSessionClient {
   private callbacks: LiveVoiceCallbacks;
   private state: LiveVoiceConnectionState = 'disconnected';
   private activeProvider: LiveVoiceProvider = 'gemini_live';
   private activeModel = 'gemini-4-live';
+  private lastConfig: LiveVoiceConfig | null = null;
 
   // Gemini Live resources
   private ws: WebSocket | null = null;
   private pcmAudio: LivePcmAudioController | null = null;
+  private geminiSessionReady = false;
+  private intentionalDisconnect = false;
+  private reconnectAttempts = 0;
+  private reconnectTimer: number | null = null;
+  private setupTimeoutTimer: number | null = null;
+  private lastServerError: { message: string; code?: string; setupInstructions?: string } | null =
+    null;
 
   // OpenAI Realtime WebRTC resources
   private pc: RTCPeerConnection | null = null;
@@ -154,6 +265,17 @@ export class RealtimeVoiceSessionClient {
     if (this.state === next) return;
     this.state = next;
     this.callbacks.onStateChange(next);
+  }
+
+  private clearTimers(): void {
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.setupTimeoutTimer !== null) {
+      window.clearTimeout(this.setupTimeoutTimer);
+      this.setupTimeoutTimer = null;
+    }
   }
 
   private recordMeasuredLatency(ms: number): void {
@@ -199,6 +321,10 @@ export class RealtimeVoiceSessionClient {
   public async connect(config: LiveVoiceConfig, initialCommand = ''): Promise<void> {
     this.disconnect();
     const seq = ++this.connectSeq;
+    this.intentionalDisconnect = false;
+    this.reconnectAttempts = 0;
+    this.lastServerError = null;
+    this.lastConfig = { ...config };
     this.activeProvider = config.provider;
     this.muted = config.muted;
     this.volume = config.volume;
@@ -209,73 +335,215 @@ export class RealtimeVoiceSessionClient {
     this.setState('connecting');
 
     if (config.provider === 'gemini_live') {
-      await this.connectGeminiLive(config);
+      await this.connectGeminiLive(config, seq, false);
     } else {
       await this.connectOpenAIRealtime(config, seq);
     }
   }
 
-  private async connectGeminiLive(config: LiveVoiceConfig): Promise<void> {
-    this.pcmAudio = new LivePcmAudioController({
-      onPcm16kChunk: (base64Pcm, inputLevel) => {
-        this.callbacks.onInputLevel(inputLevel);
-        if (base64Pcm && this.ws && this.ws.readyState === WebSocket.OPEN) {
-          this.ws.send(JSON.stringify({ type: 'audio', data: base64Pcm }));
-        }
-      },
-      onOutputLevel: (level) => {
-        this.callbacks.onOutputLevel(level);
-      },
-      onPlaybackActiveChange: (isPlaying) => {
-        if (this.state === 'disconnected' || this.state === 'error') return;
-        if (isPlaying) {
-          if (this.pendingTurnEndAt !== null) {
-            this.recordMeasuredLatency(performance.now() - this.pendingTurnEndAt);
-            this.pendingTurnEndAt = null;
-          }
-          this.setState('speaking');
-        } else if (this.state === 'speaking' || this.state === 'interrupted') {
-          this.setState('listening');
-        }
-      },
-      onSpeechStart: () => {
-        if (this.state === 'thinking' || this.state === 'interrupted') {
-          this.setState('listening');
-        }
-      },
-      onSpeechEnd: () => {
-        this.pendingTurnEndAt = performance.now();
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-          this.ws.send(JSON.stringify({ type: 'speech_end' }));
-        }
-        if (this.state === 'listening') {
-          this.setState('thinking');
-        }
-      },
-      onBargeInDetected: () => {
-        // Real client-side barge-in: playback was already stopped immediately in pcmAudio
-        this.recordInterruption();
-        this.pendingTurnEndAt = null;
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-          this.ws.send(JSON.stringify({ type: 'interrupt' }));
-        }
-        this.setState('interrupted');
-        window.setTimeout(() => {
-          if (this.state === 'interrupted') this.setState('listening');
-        }, 320);
-      },
+  /**
+   * Probes the HTTP endpoints on handshake failure so the UI displays the actual root cause
+   * (e.g. missing Vercel WebSocket route, missing GEMINI_API_KEY, or proxy upgrade rejection).
+   */
+  private async diagnoseGeminiLiveFailure(
+    wsUrl: string,
+    closeCode: number,
+    closeReason: string
+  ): Promise<{ code: string; message: string; setupInstructions?: string }> {
+    try {
+      const statusRes = await fetch('/api/voice/status', {
+        headers: { Accept: 'application/json' },
+      });
+      const statusText = await statusRes.text();
+      const statusJson = safeParseJsonText<{
+        geminiLiveConfigured?: boolean;
+        geminiLiveModel?: string;
+        runtime?: string;
+      }>(statusText);
+
+      if (!statusRes.ok || !statusJson) {
+        return {
+          code: 'WEBSOCKET_ROUTE_NOT_FOUND',
+          message: `Backend voice API is unavailable at /api/voice/status (HTTP ${statusRes.status}).`,
+          setupInstructions:
+            'Ensure Vercel Functions (api/ + vercel.json with Fluid Compute enabled) are deployed and not served as a static-only site.',
+        };
+      }
+
+      if (statusJson.geminiLiveConfigured === false) {
+        return {
+          code: 'API_KEY_NOT_CONFIGURED',
+          message: 'GEMINI_API_KEY is not configured on the backend server.',
+          setupInstructions:
+            'Add GEMINI_API_KEY in your Vercel Project Environment Variables (or Settings > Secrets) and redeploy.',
+        };
+      }
+
+      const probeRes = await fetch(GEMINI_LIVE_WS_PATH, {
+        headers: { Accept: 'application/json' },
+      });
+      const probeText = await probeRes.text();
+      const probeJson = safeParseJsonText<{ upgradeRequired?: boolean; runtime?: string }>(
+        probeText
+      );
+
+      if (probeRes.status === 404 || (!probeJson && /^\s*</.test(probeText))) {
+        return {
+          code: 'WEBSOCKET_ROUTE_NOT_FOUND',
+          message: `WebSocket endpoint ${GEMINI_LIVE_WS_PATH} is not deployed (HTTP ${probeRes.status}).`,
+          setupInstructions:
+            'Deploy api/voice/gemini-live.ts and vercel.json with "fluid": true enabled on Vercel.',
+        };
+      }
+
+      if (probeRes.status === 426 && probeJson?.upgradeRequired) {
+        return {
+          code: 'WEBSOCKET_UPGRADE_FAILED',
+          message: `WebSocket upgrade to ${wsUrl} failed (code ${closeCode}${closeReason ? `: ${closeReason}` : ''}), although the backend endpoint is reachable.`,
+          setupInstructions:
+            'Verify Fluid Compute is enabled on your Vercel project and that no proxy/firewall is stripping WebSocket Upgrade headers.',
+        };
+      }
+    } catch (probeErr) {
+      console.warn('[Momo Voice Client] Diagnostic probe failed:', probeErr);
+    }
+
+    return {
+      code: 'WEBSOCKET_ERROR',
+      message: describeWebSocketClose(closeCode, closeReason, false, 'handshake'),
+      setupInstructions:
+        'Check server logs and network connectivity, then tap Reconnect.',
+    };
+  }
+
+  private scheduleGeminiReconnect(seq: number, reasonSummary: string): void {
+    if (this.intentionalDisconnect || seq !== this.connectSeq || !this.lastConfig) return;
+
+    const nextAttempt = this.reconnectAttempts + 1;
+    if (nextAttempt > MAX_RECONNECT_ATTEMPTS) {
+      console.error(
+        `[Momo Voice Client] Exhausted ${MAX_RECONNECT_ATTEMPTS} reconnect attempts. Last reason: ${reasonSummary}`
+      );
+      this.pcmAudio?.dispose();
+      this.pcmAudio = null;
+      this.setState('error');
+      this.callbacks.onError({
+        code: 'RECONNECT_EXHAUSTED',
+        message: `Live voice disconnected after ${MAX_RECONNECT_ATTEMPTS} reconnect attempts. ${reasonSummary}`,
+        setupInstructions: 'Check your connection or server status and tap Reconnect.',
+      });
+      return;
+    }
+
+    this.reconnectAttempts = nextAttempt;
+    const delayMs = computeReconnectDelayMs(nextAttempt);
+    console.warn(
+      `[Momo Voice Client] Scheduling reconnect attempt ${nextAttempt}/${MAX_RECONNECT_ATTEMPTS} in ${delayMs}ms (${reasonSummary})`
+    );
+    this.pcmAudio?.pauseStreaming();
+    this.setState('reconnecting');
+    this.callbacks.onError({
+      code: 'RECONNECTING',
+      message: `Connection interrupted — reconnecting (${nextAttempt}/${MAX_RECONNECT_ATTEMPTS}) in ${(delayMs / 1000).toFixed(0)}s...`,
+      setupInstructions: reasonSummary,
     });
+
+    this.clearTimers();
+    const retryConfig = this.lastConfig;
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.intentionalDisconnect || seq !== this.connectSeq) return;
+      void this.connectGeminiLive(retryConfig, seq, true);
+    }, delayMs);
+  }
+
+  private async connectGeminiLive(
+    config: LiveVoiceConfig,
+    seq: number,
+    isReconnect: boolean
+  ): Promise<void> {
+    this.geminiSessionReady = false;
+    this.lastServerError = null;
+
+    // Step 1: Request microphone permission & prepare AudioContexts inside user gesture,
+    // WITHOUT starting PCM audio streaming yet (strictly gated until setupComplete/ready).
+    if (!this.pcmAudio) {
+      this.pcmAudio = new LivePcmAudioController({
+        onPcm16kChunk: (base64Pcm, inputLevel) => {
+          this.callbacks.onInputLevel(inputLevel);
+          if (
+            this.geminiSessionReady &&
+            base64Pcm &&
+            this.ws &&
+            this.ws.readyState === WebSocket.OPEN
+          ) {
+            this.ws.send(JSON.stringify({ type: 'audio', data: base64Pcm }));
+          }
+        },
+        onOutputLevel: (level) => {
+          this.callbacks.onOutputLevel(level);
+        },
+        onPlaybackActiveChange: (isPlaying) => {
+          if (
+            this.state === 'disconnected' ||
+            this.state === 'error' ||
+            this.state === 'reconnecting'
+          ) {
+            return;
+          }
+          if (isPlaying) {
+            if (this.pendingTurnEndAt !== null) {
+              this.recordMeasuredLatency(performance.now() - this.pendingTurnEndAt);
+              this.pendingTurnEndAt = null;
+            }
+            this.setState('speaking');
+          } else if (this.state === 'speaking' || this.state === 'interrupted') {
+            this.setState('listening');
+          }
+        },
+        onSpeechStart: () => {
+          if (!this.geminiSessionReady) return;
+          if (this.state === 'thinking' || this.state === 'interrupted') {
+            this.setState('listening');
+          }
+        },
+        onSpeechEnd: () => {
+          if (!this.geminiSessionReady) return;
+          this.pendingTurnEndAt = performance.now();
+          if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+            this.ws.send(JSON.stringify({ type: 'speech_end' }));
+          }
+          if (this.state === 'listening') {
+            this.setState('thinking');
+          }
+        },
+        onBargeInDetected: () => {
+          if (!this.geminiSessionReady) return;
+          this.recordInterruption();
+          this.pendingTurnEndAt = null;
+          if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+            this.ws.send(JSON.stringify({ type: 'interrupt' }));
+          }
+          this.setState('interrupted');
+          window.setTimeout(() => {
+            if (this.state === 'interrupted') this.setState('listening');
+          }, 320);
+        },
+      });
+    }
 
     this.pcmAudio.setVolume(config.volume);
     this.pcmAudio.setMuted(config.muted);
     this.pcmAudio.setPlaybackRate(config.speakingSpeed);
 
     try {
-      await this.pcmAudio.startMicrophone();
+      await this.pcmAudio.prepareMicrophone();
     } catch (err) {
+      if (seq !== this.connectSeq) return;
       this.pcmAudio.dispose();
       this.pcmAudio = null;
       if (isMicPermissionError(err)) {
+        console.warn('[Momo Voice Client] Microphone permission denied:', err);
         this.setState('permission_denied');
         this.callbacks.onError({
           code: 'MICROPHONE_PERMISSION_DENIED',
@@ -283,6 +551,7 @@ export class RealtimeVoiceSessionClient {
             'Microphone permission was denied. Allow microphone access in browser settings and tap Reconnect.',
         });
       } else {
+        console.error('[Momo Voice Client] Microphone initialization failed:', err);
         this.setState('error');
         this.callbacks.onError({
           code: 'MICROPHONE_ERROR',
@@ -292,15 +561,79 @@ export class RealtimeVoiceSessionClient {
       return;
     }
 
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}/api/voice/gemini-live`;
+    if (seq !== this.connectSeq || this.intentionalDisconnect) {
+      this.pcmAudio?.dispose();
+      this.pcmAudio = null;
+      return;
+    }
+
+    // Step 2: Open WebSocket (WSS in production HTTPS) and initialize Gemini Live session
+    const explicitWsUrl =
+      typeof import.meta !== 'undefined' && import.meta.env
+        ? (import.meta.env.VITE_VOICE_WS_URL as string | undefined)
+        : undefined;
+    const wsUrl = buildGeminiLiveWsUrl(window.location, explicitWsUrl);
+    console.info(
+      `[Momo Voice Client] ${isReconnect ? 'Reconnecting' : 'Connecting'} Gemini Live WebSocket: ${wsUrl}`
+    );
 
     await new Promise<void>((resolve) => {
-      const ws = new WebSocket(wsUrl);
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Invalid WebSocket URL.';
+        console.error('[Momo Voice Client] WebSocket constructor error:', msg);
+        this.pcmAudio?.dispose();
+        this.pcmAudio = null;
+        this.setState('error');
+        this.callbacks.onError({
+          code: 'WEBSOCKET_INVALID_URL',
+          message: `Unable to open WebSocket (${wsUrl}): ${msg}`,
+        });
+        resolve();
+        return;
+      }
+
       this.ws = ws;
       let settled = false;
+      let socketOpened = false;
+      let sessionWasReady = false;
+
+      const finishPromise = () => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+
+      this.clearTimers();
+      this.setupTimeoutTimer = window.setTimeout(() => {
+        if (seq !== this.connectSeq || sessionWasReady) return;
+        console.error(
+          `[Momo Voice Client] Gemini Live setup timed out after ${SETUP_TIMEOUT_MS}ms (socketOpened=${socketOpened}).`
+        );
+        this.lastServerError = {
+          code: 'GEMINI_SETUP_TIMEOUT',
+          message: socketOpened
+            ? 'Gemini Live session setup timed out waiting for server ready signal.'
+            : `WebSocket connection to ${wsUrl} timed out before opening.`,
+          setupInstructions: 'Verify server availability and GEMINI_API_KEY configuration, then tap Reconnect.',
+        };
+        try {
+          ws.close(4000, 'Setup timeout');
+        } catch {
+          // ignore
+        }
+      }, SETUP_TIMEOUT_MS);
 
       ws.onopen = () => {
+        if (seq !== this.connectSeq || this.intentionalDisconnect) {
+          ws.close(1000, 'Stale connection');
+          return;
+        }
+        socketOpened = true;
+        console.info('[Momo Voice Client] WebSocket open; sending Gemini Live start configuration.');
         ws.send(
           JSON.stringify({
             type: 'start',
@@ -317,26 +650,54 @@ export class RealtimeVoiceSessionClient {
       };
 
       ws.onmessage = (event) => {
-        let msg: Record<string, unknown>;
-        try {
-          msg = JSON.parse(String(event.data)) as Record<string, unknown>;
-        } catch {
+        if (seq !== this.connectSeq) return;
+        const msg = safeParseJsonText<Record<string, unknown>>(String(event.data));
+        if (!msg) return;
+
+        const type = msg.type;
+        if (type === 'session_opened') {
+          console.info('[Momo Voice Client] Upstream Gemini Live session opened; awaiting setupComplete.');
           return;
         }
 
-        const type = msg.type;
         if (type === 'ready') {
+          if (this.setupTimeoutTimer !== null) {
+            window.clearTimeout(this.setupTimeoutTimer);
+            this.setupTimeoutTimer = null;
+          }
+          sessionWasReady = true;
+          this.geminiSessionReady = true;
+          this.reconnectAttempts = 0;
+          this.lastServerError = null;
           this.activeModel = typeof msg.model === 'string' ? msg.model : 'gemini-4-live';
-          this.setState('listening');
-          if (this.initialQueuedCommand) {
-            const cmd = this.initialQueuedCommand;
-            this.initialQueuedCommand = '';
-            this.sendTextPrompt(cmd);
-          }
-          if (!settled) {
-            settled = true;
-            resolve();
-          }
+          console.info(`[Momo Voice Client] Gemini Live session ready (model=${this.activeModel}); starting 16kHz audio stream.`);
+
+          // Step 3: Start live audio streaming ONLY after WebSocket & Gemini Live session are ready!
+          void this.pcmAudio
+            ?.startStreaming()
+            .then(() => {
+              if (seq !== this.connectSeq || !this.geminiSessionReady) return;
+              this.callbacks.onError(null);
+              this.setState('listening');
+              if (this.initialQueuedCommand) {
+                const cmd = this.initialQueuedCommand;
+                this.initialQueuedCommand = '';
+                this.sendTextPrompt(cmd);
+              }
+              finishPromise();
+            })
+            .catch((streamErr) => {
+              console.error('[Momo Voice Client] Failed to start audio capture stream:', streamErr);
+              this.callbacks.onError({
+                code: 'AUDIO_STREAM_ERROR',
+                message:
+                  streamErr instanceof Error
+                    ? streamErr.message
+                    : 'Failed to start microphone audio stream.',
+              });
+              this.setState('error');
+              finishPromise();
+            });
           return;
         }
 
@@ -406,54 +767,127 @@ export class RealtimeVoiceSessionClient {
         }
 
         if (type === 'error') {
-          this.callbacks.onError({
+          const serverErr = {
             code: typeof msg.code === 'string' ? msg.code : 'VOICE_ERROR',
             message:
               typeof msg.message === 'string' ? msg.message : 'Gemini Live voice error occurred.',
             setupInstructions:
               typeof msg.setupInstructions === 'string' ? msg.setupInstructions : undefined,
-          });
+          };
+          console.error(
+            `[Momo Voice Client] Server error frame (code=${serverErr.code}): ${serverErr.message}`
+          );
+          this.lastServerError = serverErr;
+          this.callbacks.onError(serverErr);
           this.setState('error');
-          if (!settled) {
-            settled = true;
-            resolve();
-          }
+          finishPromise();
           return;
         }
 
         if (type === 'closed') {
-          if (this.state !== 'error' && this.state !== 'permission_denied') {
+          const closeCode = typeof msg.closeCode === 'number' ? msg.closeCode : 1000;
+          const reason = typeof msg.reason === 'string' ? msg.reason : 'Gemini Live session closed.';
+          console.warn(
+            `[Momo Voice Client] Upstream Gemini Live closed (code=${closeCode}, reason="${reason}")`
+          );
+          this.geminiSessionReady = false;
+          if (!this.intentionalDisconnect && sessionWasReady) {
+            this.scheduleGeminiReconnect(seq, reason);
+          } else if (this.state !== 'error' && this.state !== 'permission_denied') {
             this.setState('disconnected');
           }
-          if (!settled) {
-            settled = true;
-            resolve();
-          }
+          finishPromise();
         }
       };
 
-      ws.onerror = () => {
-        this.callbacks.onError({
-          code: 'WEBSOCKET_ERROR',
-          message: 'Live voice WebSocket connection failed. Check server availability and tap Reconnect.',
-        });
-        this.setState('error');
-        if (!settled) {
-          settled = true;
-          resolve();
-        }
+      ws.onerror = (event) => {
+        if (seq !== this.connectSeq) return;
+        console.error(
+          `[Momo Voice Client] WebSocket error event (url=${wsUrl}, opened=${socketOpened}, ready=${sessionWasReady})`,
+          event
+        );
+        // Detailed error cause & reconnect decision is handled in onclose where close code/reason are available.
       };
 
-      ws.onclose = () => {
+      ws.onclose = (closeEvent) => {
+        if (this.setupTimeoutTimer !== null) {
+          window.clearTimeout(this.setupTimeoutTimer);
+          this.setupTimeoutTimer = null;
+        }
+        if (this.ws === ws) {
+          this.ws = null;
+        }
+        this.geminiSessionReady = false;
+
+        if (seq !== this.connectSeq || this.intentionalDisconnect) {
+          this.pcmAudio?.dispose();
+          this.pcmAudio = null;
+          finishPromise();
+          return;
+        }
+
+        const stage: 'handshake' | 'setup' | 'active' = sessionWasReady
+          ? 'active'
+          : socketOpened
+            ? 'setup'
+            : 'handshake';
+        const closeSummary = describeWebSocketClose(
+          closeEvent.code,
+          closeEvent.reason || '',
+          closeEvent.wasClean,
+          stage
+        );
+        console.warn(
+          `[Momo Voice Client] WebSocket closed (stage=${stage}, code=${closeEvent.code}, clean=${closeEvent.wasClean}, reason="${closeEvent.reason || 'none'}")`
+        );
+
+        // If server already sent a specific fatal error (e.g. missing API key), surface it directly without retrying
+        if (this.lastServerError && isFatalVoiceErrorCode(this.lastServerError.code)) {
+          this.pcmAudio?.dispose();
+          this.pcmAudio = null;
+          this.setState('error');
+          this.callbacks.onError(this.lastServerError);
+          finishPromise();
+          return;
+        }
+
+        // Unexpected disconnect of a previously live session (or reconnect attempt) -> exponential backoff!
+        if (sessionWasReady || isReconnect) {
+          this.scheduleGeminiReconnect(seq, this.lastServerError?.message || closeSummary);
+          finishPromise();
+          return;
+        }
+
+        // Initial handshake or setup failure -> run diagnostic probe to reveal the true cause
+        if (stage === 'handshake') {
+          void this.diagnoseGeminiLiveFailure(wsUrl, closeEvent.code, closeEvent.reason || '').then(
+            (diagnosis) => {
+              if (seq !== this.connectSeq || this.intentionalDisconnect) return;
+              console.error(
+                `[Momo Voice Client] Handshake diagnosis (code=${diagnosis.code}): ${diagnosis.message}`
+              );
+              this.pcmAudio?.dispose();
+              this.pcmAudio = null;
+              this.setState('error');
+              this.callbacks.onError(diagnosis);
+              finishPromise();
+            }
+          );
+          return;
+        }
+
+        // Setup failed after WS opened
         this.pcmAudio?.dispose();
         this.pcmAudio = null;
-        if (this.state !== 'error' && this.state !== 'permission_denied') {
-          this.setState('disconnected');
-        }
-        if (!settled) {
-          settled = true;
-          resolve();
-        }
+        this.setState('error');
+        this.callbacks.onError(
+          this.lastServerError ?? {
+            code: `WS_CLOSE_${closeEvent.code}`,
+            message: closeSummary,
+            setupInstructions: 'Check server logs and GEMINI_API_KEY configuration, then tap Reconnect.',
+          }
+        );
+        finishPromise();
       };
     });
   }
@@ -946,7 +1380,12 @@ export class RealtimeVoiceSessionClient {
     const trimmed = text.trim();
     if (!trimmed) return;
     this.pendingTurnEndAt = performance.now();
-    if (this.activeProvider === 'gemini_live' && this.ws && this.ws.readyState === WebSocket.OPEN) {
+    if (
+      this.activeProvider === 'gemini_live' &&
+      this.geminiSessionReady &&
+      this.ws &&
+      this.ws.readyState === WebSocket.OPEN
+    ) {
       this.callbacks.onUserTranscript(trimmed, true);
       this.setState('thinking');
       this.ws.send(JSON.stringify({ type: 'text', text: trimmed }));
@@ -973,12 +1412,18 @@ export class RealtimeVoiceSessionClient {
 
   public disconnect(): void {
     this.connectSeq += 1;
+    this.intentionalDisconnect = true;
+    this.geminiSessionReady = false;
+    this.reconnectAttempts = 0;
+    this.lastServerError = null;
+    this.clearTimers();
+
     if (this.ws) {
       try {
         if (this.ws.readyState === WebSocket.OPEN) {
           this.ws.send(JSON.stringify({ type: 'stop' }));
         }
-        this.ws.close();
+        this.ws.close(1000, 'User ended conversation');
       } catch {
         // ignore
       }

@@ -401,25 +401,35 @@ const HardwarePartGeometry: React.FC<PartMeshProps> = ({
         </group>
       );
 
-    case 'hw-tail-servo':
+    case 'hw-leg-actuators':
       return (
         <group>
-          <mesh>
-            <boxGeometry args={[0.18, 0.16, 0.16]} />
-            <meshStandardMaterial
-              color="#1f2937"
-              roughness={0.38}
-              metalness={0.5}
-              transparent={transparent}
-              opacity={opacity}
-              emissive={emissive}
-              emissiveIntensity={emissiveIntensity}
-            />
-          </mesh>
-          <mesh position={[0, 0, -0.095]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.052, 0.058, 0.05, 20]} />
-            <meshStandardMaterial color={MOMO_PALETTE.warmCopper} roughness={0.26} metalness={0.88} transparent={transparent} opacity={opacity} />
-          </mesh>
+          {[-0.085, 0.085].map((x, idx) => (
+            <group key={idx} position={[x, 0, 0]}>
+              <mesh>
+                <boxGeometry args={[0.11, 0.14, 0.12]} />
+                <meshStandardMaterial
+                  color="#1f2937"
+                  roughness={0.38}
+                  metalness={0.5}
+                  transparent={transparent}
+                  opacity={opacity}
+                  emissive={emissive}
+                  emissiveIntensity={emissiveIntensity}
+                />
+              </mesh>
+              <mesh position={[0, -0.085, 0]}>
+                <cylinderGeometry args={[0.036, 0.04, 0.035, 18]} />
+                <meshStandardMaterial
+                  color={MOMO_PALETTE.warmCopper}
+                  roughness={0.26}
+                  metalness={0.88}
+                  transparent={transparent}
+                  opacity={opacity}
+                />
+              </mesh>
+            </group>
+          ))}
         </group>
       );
 
@@ -692,7 +702,7 @@ export const HardwareExplodedView: React.FC<HardwareExplodedViewProps> = ({
     ['hw-rpi-zero2w', 'hw-mic-array', '#34d399'],
     ['hw-esp32-s3', 'hw-head-servo', '#a78bfa'],
     ['hw-esp32-s3', 'hw-arm-servos', '#a78bfa'],
-    ['hw-esp32-s3', 'hw-tail-servo', '#a78bfa'],
+    ['hw-esp32-s3', 'hw-leg-actuators', '#a78bfa'],
     ['hw-main-pcb', 'hw-speaker', '#38bdf8'],
     ['hw-esp32-s3', 'hw-sensors', '#2dd4bf'],
   ];
@@ -816,19 +826,19 @@ export const HardwareExplodedView: React.FC<HardwareExplodedViewProps> = ({
       {cadToolbar.showSensors && (
         <group name="momo-sensor-overlays">
           {/* Forehead camera / proximity FOV cone */}
-          <mesh position={[0, 1.48, 0.56]} rotation={[Math.PI / 2, 0, 0]}>
-            <coneGeometry args={[0.26, 0.48, 24, 1, true]} />
+          <mesh position={[0, 1.54, 0.44]} rotation={[Math.PI / 2, 0, 0]}>
+            <coneGeometry args={[0.24, 0.42, 24, 1, true]} />
             <meshBasicMaterial color="#2dd4bf" transparent opacity={0.18} side={THREE.DoubleSide} />
           </mesh>
           {/* Touch crown capacitive halo */}
-          <mesh position={[0, 1.72, 0]} rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[0.28, 0.012, 10, 32]} />
+          <mesh position={[0, 1.61, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.26, 0.011, 10, 32]} />
             <meshStandardMaterial color="#38bdf8" emissive="#38bdf8" emissiveIntensity={1.5} />
           </mesh>
           {/* Cheek touch pads */}
-          {[-0.48, 0.48].map((x) => (
-            <mesh key={x} position={[x, 1.1, 0.38]}>
-              <sphereGeometry args={[0.09, 16, 16]} />
+          {[-0.42, 0.42].map((x) => (
+            <mesh key={x} position={[x, 1.02, 0.25]}>
+              <sphereGeometry args={[0.075, 16, 16]} />
               <meshBasicMaterial color="#f472b6" wireframe transparent opacity={0.55} />
             </mesh>
           ))}
@@ -837,7 +847,7 @@ export const HardwareExplodedView: React.FC<HardwareExplodedViewProps> = ({
 
       {/* 3D IoT Wireless Network Telemetry Rings */}
       {cadToolbar.showIotNetwork && (
-        <group name="momo-iot-network-overlay" position={[0, 0.95, 0]}>
+        <group name="momo-iot-network-overlay" position={[0, 0.85, 0]}>
           {[0.82, 1.08, 1.34].map((r, i) => (
             <mesh key={i} rotation={[Math.PI / 2, 0, 0]}>
               <torusGeometry args={[r, 0.008, 10, 48]} />

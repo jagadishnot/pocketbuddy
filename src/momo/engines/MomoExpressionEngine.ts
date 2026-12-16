@@ -125,9 +125,9 @@ function drawSparkle(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: n
 }
 
 /**
- * Renders PocketBuddy AI – Momo's glossy black OLED face display (512 × 320).
- * Supports all 25 animated digital expressions, sparkling baby-monkey eyes, pupils,
- * eyebrows, lip-synced mouth, rosy blush cheeks, and subtle status badges.
+ * Renders PocketBuddy AI – Momo's glossy black rounded-rectangular OLED face display (512 × 340).
+ * Supports all 25 animated digital expressions, large sparkling eyes, pupils,
+ * expressive eyebrows, lip-synced mouth, rosy blush cheeks, and subtle status badges.
  */
 export function renderMomoFaceCanvas(
   ctx: CanvasRenderingContext2D,
@@ -152,25 +152,20 @@ export function renderMomoFaceCanvas(
   const meta =
     MOMO_EMOTION_LIBRARY.find((e) => e.id === emotion) ?? MOMO_EMOTION_LIBRARY[0];
   const effectiveEmotion: MomoEmotion = sleepMode ? 'sleepy' : emotion;
-  const eyeColor = sleepMode ? '#7dd3fc' : meta.accentColor;
+  const eyeColor =
+    sleepMode
+      ? '#7dd3fc'
+      : effectiveEmotion === 'happy'
+        ? '#eaf8ff'
+        : meta.accentColor;
 
   // 1. Deep glossy OLED black backdrop
   const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.45, 24, w * 0.5, h * 0.5, w * 0.62);
-  bgGrad.addColorStop(0, '#0c1322');
-  bgGrad.addColorStop(0.7, '#060911');
+  bgGrad.addColorStop(0, '#0b1220');
+  bgGrad.addColorStop(0.7, '#050810');
   bgGrad.addColorStop(1, '#020408');
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, w, h);
-
-  // Integrated baby-monkey muzzle highlight around lower face
-  const muzzleGrad = ctx.createRadialGradient(w * 0.5, h * 0.72, 12, w * 0.5, h * 0.74, 138);
-  muzzleGrad.addColorStop(0, 'rgba(235, 229, 220, 0.13)');
-  muzzleGrad.addColorStop(0.65, 'rgba(201, 123, 83, 0.06)');
-  muzzleGrad.addColorStop(1, 'rgba(12, 19, 34, 0)');
-  ctx.fillStyle = muzzleGrad;
-  ctx.beginPath();
-  ctx.ellipse(w * 0.5, h * 0.73, 136, 70, 0, 0, Math.PI * 2);
-  ctx.fill();
 
   const leftEyeX = w * 0.315;
   const rightEyeX = w * 0.685;
@@ -182,7 +177,7 @@ export function renderMomoFaceCanvas(
       : effectiveEmotion === 'scared'
         ? Math.sin(time * 24) * 2.5
         : 0;
-  const eyeY = h * 0.43 + bounceY;
+  const eyeY = h * 0.44 + bounceY;
 
   // 2. Rosy cheek blush glow
   const blushAlpha = sleepMode
@@ -203,7 +198,7 @@ export function renderMomoFaceCanvas(
 
   // 3. Expressive Digital Eyes + Pupils + Blinking across all 25 emotions
   ctx.save();
-  ctx.shadowColor = eyeColor;
+  ctx.shadowColor = effectiveEmotion === 'happy' ? '#7dd3fc' : eyeColor;
   ctx.shadowBlur = sleepMode ? 12 : 24;
   ctx.fillStyle = eyeColor;
   ctx.strokeStyle = eyeColor;
@@ -237,7 +232,7 @@ export function renderMomoFaceCanvas(
 
     if (effectiveEmotion === 'playful' && side === 1) {
       // Cute playful wink on right eye!
-      ctx.lineWidth = 11;
+      ctx.lineWidth = 12;
       ctx.beginPath();
       ctx.arc(cx, eyeY + 10, 35, Math.PI * 1.15, Math.PI * 1.85);
       ctx.stroke();
@@ -245,14 +240,22 @@ export function renderMomoFaceCanvas(
     }
 
     if (
+      effectiveEmotion === 'happy' ||
       effectiveEmotion === 'laughing' ||
       effectiveEmotion === 'proud' ||
       effectiveEmotion === 'relaxed' ||
       (isBlinking && effectiveEmotion !== 'sleepy')
     ) {
-      ctx.lineWidth = 12;
+      ctx.lineWidth = effectiveEmotion === 'happy' ? 14 : 12;
       ctx.beginPath();
-      if (effectiveEmotion === 'laughing' || effectiveEmotion === 'proud') {
+      if (effectiveEmotion === 'happy') {
+        const blinkSquash = isBlinking ? 0.35 : 1.0;
+        ctx.save();
+        ctx.translate(cx, eyeY + 14);
+        ctx.scale(1, blinkSquash);
+        ctx.arc(0, 0, 40, Math.PI * 1.14, Math.PI * 1.86);
+        ctx.restore();
+      } else if (effectiveEmotion === 'laughing' || effectiveEmotion === 'proud') {
         ctx.arc(cx, eyeY + 14, 38, Math.PI * 1.15, Math.PI * 1.85);
       } else if (effectiveEmotion === 'relaxed') {
         ctx.arc(cx, eyeY + 4, 36, Math.PI * 1.18, Math.PI * 1.82);
@@ -293,7 +296,7 @@ export function renderMomoFaceCanvas(
             ? 30
             : effectiveEmotion === 'focused'
               ? 42
-              : effectiveEmotion === 'reassuring' || effectiveEmotion === 'happy'
+              : effectiveEmotion === 'reassuring'
                 ? 50
                 : 52;
     const eyeH = Math.max(8, rawH * (1 - blinkFactor * 0.85));
@@ -352,7 +355,6 @@ export function renderMomoFaceCanvas(
 
     if (
       effectiveEmotion === 'excited' ||
-      effectiveEmotion === 'happy' ||
       effectiveEmotion === 'curious' ||
       effectiveEmotion === 'playful'
     ) {
@@ -370,7 +372,7 @@ export function renderMomoFaceCanvas(
 
     // Sculpted eyelid masks
     ctx.fillStyle = '#060911';
-    if (effectiveEmotion === 'happy' || effectiveEmotion === 'reassuring' || effectiveEmotion === 'playful') {
+    if (effectiveEmotion === 'reassuring' || effectiveEmotion === 'playful') {
       ctx.beginPath();
       ctx.arc(cx, eyeY + eyeH + 22, 46, Math.PI * 1.18, Math.PI * 1.82);
       ctx.fill();
@@ -462,19 +464,10 @@ export function renderMomoFaceCanvas(
   }
   ctx.restore();
 
-  // 5. Cute Baby-Monkey Button Nose + Animated Mouth
+  // 5. Small Animated Digital Mouth (no nose or muzzle)
   ctx.save();
   const mx = w * 0.5;
-  const my = h * 0.73;
-
-  ctx.fillStyle = 'rgba(201, 123, 83, 0.75)';
-  ctx.beginPath();
-  ctx.ellipse(mx, h * 0.625, 9, 5.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
-  ctx.beginPath();
-  ctx.ellipse(mx - 2.5, h * 0.62, 3, 1.8, 0, 0, Math.PI * 2);
-  ctx.fill();
+  const my = h * 0.71;
 
   ctx.strokeStyle = eyeColor;
   ctx.fillStyle = eyeColor;

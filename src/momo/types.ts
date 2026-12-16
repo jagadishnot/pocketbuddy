@@ -33,6 +33,12 @@ export type MomoPersonality =
   | 'personalized';
 
 export type MomoGesture =
+  | 'standing_idle'
+  | 'sitting_idle'
+  | 'walking'
+  | 'happy_bounce'
+  | 'happy_foot_wiggle'
+  | 'excited_jump'
   | 'hands_on_hips'
   | 'wave_one_hand_other_on_hip'
   | 'excited_both_paws_up'
@@ -193,6 +199,15 @@ export interface MomoArmJoints {
   hand: MomoHandJoints;
 }
 
+export interface MomoLegJoints {
+  hipPitch: number;
+  hipRoll: number;
+  kneeFlex: number;
+  anklePitch: number;
+  ankleRoll?: number;
+  footYaw?: number;
+}
+
 export interface MomoTailSegmentPose {
   pitch: number;
   yaw: number;
@@ -205,11 +220,18 @@ export interface MomoAnimationState {
   headRoll: number;
   leftArm: MomoArmJoints;
   rightArm: MomoArmJoints;
+  leftLeg: MomoLegJoints;
+  rightLeg: MomoLegJoints;
+  postureMode: 'standing' | 'sitting';
   tailSegments: MomoTailSegmentPose[];
   bodyBobY: number;
   bodyLeanX: number;
   bodyPitchX?: number;
   chestLift?: number;
+  breathScale?: number;
+  hairBounceY?: number;
+  hairTiltZ?: number;
+  hairPitchX?: number;
   earWiggle: number;
   blinkFactor: number;
   mouthOpen: number;
@@ -236,7 +258,7 @@ export type MomoHardwareComponentId =
   | 'hw-main-pcb'
   | 'hw-arm-servos'
   | 'hw-hand-actuators'
-  | 'hw-tail-servo'
+  | 'hw-leg-actuators'
   | 'hw-speaker'
   | 'hw-battery-pack'
   | 'hw-bms-circuit'
@@ -276,7 +298,7 @@ export type MomoCameraPreset =
   | 'front'
   | 'face'
   | 'hands'
-  | 'tail'
+  | 'legs'
   | 'side'
   | 'rear'
   | 'top'

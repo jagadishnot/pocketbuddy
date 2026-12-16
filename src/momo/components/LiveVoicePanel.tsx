@@ -100,25 +100,30 @@ const STATUS_META: Record<
   connecting: {
     label: 'Connecting...',
     badgeClass: 'border-amber-400/40 bg-amber-500/15 text-amber-200',
-    helper: 'Opening low-latency streaming audio channel and checking microphone.',
+    helper: 'Opening WSS WebSocket and initializing Gemini Live session.',
+  },
+  reconnecting: {
+    label: 'Reconnecting...',
+    badgeClass: 'border-amber-400/50 bg-amber-500/15 text-amber-200',
+    helper: 'Connection dropped — automatically reconnecting with exponential backoff.',
   },
   listening: {
-    label: 'Listening...',
+    label: 'Connected · Listening',
     badgeClass: 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200',
-    helper: 'Continuous mode active — speak naturally and ask instant follow-ups.',
+    helper: 'Connected to Gemini Live — speak naturally and ask instant follow-ups.',
   },
   thinking: {
-    label: 'Thinking...',
+    label: 'Connected · Thinking',
     badgeClass: 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200',
     helper: 'Processing your question for a fast spoken answer.',
   },
   speaking: {
-    label: 'Speaking...',
+    label: 'Connected · Speaking',
     badgeClass: 'border-amber-300/50 bg-amber-400/15 text-amber-100',
     helper: 'Speak anytime to interrupt Momo immediately (real barge-in active).',
   },
   interrupted: {
-    label: 'Interrupted',
+    label: 'Connected · Interrupted',
     badgeClass: 'border-violet-400/45 bg-violet-500/15 text-violet-200',
     helper: 'Audio canceled immediately — listening to your new question.',
   },
@@ -189,7 +194,7 @@ export const LiveVoicePanel: React.FC<LiveVoicePanelProps> = ({
     connectionState === 'thinking' ||
     connectionState === 'speaking' ||
     connectionState === 'interrupted';
-  const isConnecting = connectionState === 'connecting';
+  const isConnecting = connectionState === 'connecting' || connectionState === 'reconnecting';
 
   const statusMeta = STATUS_META[connectionState];
   const voices =

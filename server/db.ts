@@ -1,6 +1,17 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+
+export function resolveDefaultDbPath(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.MOMO_DB_PATH && env.MOMO_DB_PATH.trim()) {
+    return env.MOMO_DB_PATH.trim();
+  }
+  if (env.VERCEL === '1' || Boolean(env.VERCEL) || Boolean(env.AWS_LAMBDA_FUNCTION_NAME)) {
+    return path.join(os.tmpdir(), 'momo-studio.db');
+  }
+  return path.resolve(process.cwd(), 'data', 'momo-studio.db');
+}
 
 export interface ReminderRecord {
   id: string;
@@ -50,10 +61,10 @@ export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettingsRecord = {
   openaiModel: 'gpt-4.1-mini',
   temperature: 0.7,
   responseStyle: 'cute_companion',
-  cadHeightMm: 172,
-  cadWidthMm: 148,
-  cadDepthMm: 132,
-  cadTargetWeightG: 515,
+  cadHeightMm: 125,
+  cadWidthMm: 90,
+  cadDepthMm: 80,
+  cadTargetWeightG: 360,
 };
 
 export interface UserMemoryNote {
@@ -68,17 +79,36 @@ export class MomoDatabase {
   public readonly dbPath: string;
 
   constructor(dbPath?: string) {
-    const resolvedPath = dbPath ?? path.resolve(process.cwd(), 'data', 'momo-studio.db');
-    this.dbPath = resolvedPath;
+    let resolvedPath = dbPath ?? resolveDefaultDbPath(process.env);
+    let database: DatabaseSync | null = null;
 
     if (resolvedPath !== ':memory:') {
-      const dir = path.dirname(resolvedPath);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
+      try {
+        const dir = path.dirname(resolvedPath);
+        if (!fs.existsSync(dir)) {
+          fs.mkdirSync(dir, { recursive: true });
+        }
+        database = new DatabaseSync(resolvedPath);
+      } catch (err) {
+        const tmpFallback = path.join(os.tmpdir(), 'momo-studio.db');
+        console.warn(
+          `[Momo DB] Unable to open SQLite at "${resolvedPath}" (${err instanceof Error ? err.message : String(err)}); falling back to "${tmpFallback}".`
+        );
+        try {
+          resolvedPath = tmpFallback;
+          database = new DatabaseSync(resolvedPath);
+        } catch {
+          console.warn('[Momo DB] Falling back to in-memory SQLite database.');
+          resolvedPath = ':memory:';
+          database = new DatabaseSync(':memory:');
+        }
       }
+    } else {
+      database = new DatabaseSync(':memory:');
     }
 
-    this.db = new DatabaseSync(resolvedPath);
+    this.dbPath = resolvedPath;
+    this.db = database;
     this.initializeSchema();
   }
 
@@ -309,10 +339,26 @@ export class MomoDatabase {
   }
 
   getSettings(): AssistantSettingsRecord {
-    return {
+    const merged = {
       ...DEFAULT_ASSISTANT_SETTINGS,
       ...this.getKv<Partial<AssistantSettingsRecord>>('assistant_settings', {}),
     };
+    const isLegacyEnvelope =
+      merged.cadHeightMm > 155 ||
+      merged.cadHeightMm < 105 ||
+      merged.cadWidthMm > 115 ||
+      merged.cadWidthMm < 75 ||
+      merged.cadDepthMm > 105 ||
+      merged.cadDepthMm < 65 ||
+      merged.cadTargetWeightG > 400 ||
+      merged.cadTargetWeightG < 250;
+    if (isLegacyEnvelope) {
+      merged.cadHeightMm = DEFAULT_ASSISTANT_SETTINGS.cadHeightMm;
+      merged.cadWidthMm = DEFAULT_ASSISTANT_SETTINGS.cadWidthMm;
+      merged.cadDepthMm = DEFAULT_ASSISTANT_SETTINGS.cadDepthMm;
+      merged.cadTargetWeightG = DEFAULT_ASSISTANT_SETTINGS.cadTargetWeightG;
+    }
+    return merged;
   }
 
   saveSettings(patch: Partial<AssistantSettingsRecord>): AssistantSettingsRecord {
